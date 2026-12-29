@@ -120,7 +120,17 @@ public enum PLSParser {
         let entries = parseEntries(text: text, baseURL: baseURL)
         var stations: [Station] = []
         for entry in entries {
-            let content = contentTypeDetector?(entry.streamUri) ?? ""
+            let detected = contentTypeDetector?(entry.streamUri)
+            if let detected = detected {
+                let normalized = detected.lowercased()
+                if normalized.isEmpty || normalized == TransistorKeys.mimeTypeUnsupported {
+                    continue
+                }
+                if !TransistorKeys.isSupportedStreamMimeType(normalized) {
+                    continue
+                }
+            }
+            let content = detected ?? ""
             let uris = [entry.streamUri] + entry.fallbackUris
             let finalName = entry.title.trimmingCharacters(in: .whitespacesAndNewlines)
             stations.append(

@@ -149,4 +149,34 @@ final class TransistorUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["about_version_label"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["about_license_text"].exists)
     }
+
+    func testSilentSimulatedPlayerAndShortcutURLCopy() {
+        let app = launchCleanApp()
+        XCTAssertTrue(app.staticTexts["station_name_Byte FM"].waitForExistence(timeout: 10))
+
+        // Start playback via SilentSimulatedPlayer (immediate transition to .playing)
+        let playButton = app.buttons["station_play_button_Byte FM"]
+        XCTAssertTrue(playButton.waitForExistence(timeout: 5))
+        playButton.tap()
+        XCTAssertTrue(app.buttons["player_expand_button"].waitForExistence(timeout: 8))
+        app.buttons["player_expand_button"].tap()
+        XCTAssertTrue(app.staticTexts["player_station_name"].waitForExistence(timeout: 5))
+
+        // Collapse player, enable Edit Stations, and verify Copy Shortcut URL action
+        app.buttons["player_collapse_button"].tap()
+        app.buttons["open_settings_button"].tap()
+        let editStationsToggle = app.switches["settings_edit_stations_toggle"]
+        scrollToElement(editStationsToggle, in: app)
+        editStationsToggle.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        app.buttons["settings_done_button"].tap()
+
+        let editButton = app.buttons["station_edit_menu_Byte FM"]
+        XCTAssertTrue(editButton.waitForExistence(timeout: 5))
+        editButton.tap()
+        let copyShortcut = app.buttons["edit_station_copy_shortcut_button"]
+        scrollToElement(copyShortcut, in: app)
+        XCTAssertTrue(copyShortcut.waitForExistence(timeout: 5))
+        copyShortcut.tap()
+        XCTAssertTrue(app.staticTexts["toast_banner"].waitForExistence(timeout: 5))
+    }
 }

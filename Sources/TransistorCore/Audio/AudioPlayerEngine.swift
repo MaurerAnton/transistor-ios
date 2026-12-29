@@ -77,13 +77,14 @@ public final class AVStreamPlayer: NSObject, AudioPlayerProtocol {
             }
         }
     }
-    public var allowLocalStreams: Bool = true
+    public var allowLocalStreams: Bool = false
 
     private var player: AVPlayer?
     private var currentStation: Station?
     private var currentArtworkData: Data?
     private var statusObservation: NSKeyValueObservation?
     private var timeControlObservation: NSKeyValueObservation?
+    private var failedNotificationObserver: NSObjectProtocol?
     private var metadataOutput: AVPlayerItemMetadataOutput?
     private var reconnectTimer: Timer?
     private var reconnectAttempt: Int = 0
@@ -121,7 +122,7 @@ public final class AVStreamPlayer: NSObject, AudioPlayerProtocol {
 
     public func play(station: Station, artworkData: Data? = nil) {
         let uri = station.getStreamUri()
-        guard let url = URL(string: uri) else {
+        guard let url = AVStreamPlayer.resolveStreamURL(from: uri) else {
             status = .error
             delegate?.audioPlayerDidFailWithError("Invalid stream URL.", retryCount: reconnectAttempt)
             return
@@ -149,6 +150,7 @@ public final class AVStreamPlayer: NSObject, AudioPlayerProtocol {
             "User-Agent": TransistorKeys.userAgent,
             "Icy-MetaData": "1"
         ]
+        // AVFoundation reads outbound HTTP headers from AVURLAssetHTTPHeaderFieldsKey
         let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
         let item = AVPlayerItem(asset: asset)
         item.preferredForwardBufferDuration = Double(bufferMultiplier) * 2.0
@@ -201,6 +203,10 @@ public final class AVStreamPlayer: NSObject, AudioPlayerProtocol {
         statusObservation = nil
         timeControlObservation?.invalidate()
         timeControlObservation = nil
+        if let observer = failedNotificationObserver {
+            NotificationCenter.default.removeObserver(observer)
+            failedNotificationObserver = nil
+        }
         if let item = player?.currentItem, let output = metadataOutput {
             item.remove(output)
         }
@@ -247,15 +253,19 @@ public final class AVStreamPlayer: NSObject, AudioPlayerProtocol {
             }
         }
 
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(handlePlaybackFailedNotification(_:)),
-            name: .AVPlayerItemFailedToPlayToEndTime,
-            object: item
-        )
+        if let observer = failedNotificationObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        failedNotificationObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemFailedToPlayToEndTime,
+            object: item,
+            queue: .main
+        ) { [weak self] notification in
+            self?.handlePlaybackFailedNotification(notification)
+        }
     }
 
-    @objc private func handlePlaybackFailedNotification(_ notification: Notification) {
+    private func handlePlaybackFailedNotification(_ notification: Notification) {
         let error = notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error
         if let station = currentStation {
             reconnectAttempt += 1
@@ -300,13 +310,26 @@ public final class AVStreamPlayer: NSObject, AudioPlayerProtocol {
         }
     }
 
+    /// Resolves a stream URL string directly when valid, only percent-encoding as a fallback,
+    /// preventing double-encoding of query/token parameters during reconnect.
+    public static func resolveStreamURL(from raw: String) -> URL? {
+        if let direct = URL(string: raw) {
+            return direct
+        }
+        if let encoded = raw.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+           let url = URL(string: encoded) {
+            return url
+        }
+        return nil
+    }
+
     private func reconnectActiveItem(station: Station) {
-        guard let uri = station.getStreamUri().addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-              let url = URL(string: uri) ?? URL(string: station.getStreamUri()) else { return }
+        guard let url = AVStreamPlayer.resolveStreamURL(from: station.getStreamUri()) else { return }
         let headers: [String: String] = [
             "User-Agent": TransistorKeys.userAgent,
             "Icy-MetaData": "1"
         ]
+        // AVFoundation reads outbound HTTP headers from AVURLAssetHTTPHeaderFieldsKey
         let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
         let item = AVPlayerItem(asset: asset)
         item.preferredForwardBufferDuration = Double(bufferMultiplier) * 2.0
@@ -314,9 +337,10 @@ public final class AVStreamPlayer: NSObject, AudioPlayerProtocol {
         output.setDelegate(self, queue: .main)
         item.add(output)
         metadataOutput = output
-        player?.replaceCurrentItem(with: item)
-        observePlayer(player!, item: item)
-        player?.play()
+        guard let avPlayer = player else { return }
+        avPlayer.replaceCurrentItem(with: item)
+        observePlayer(avPlayer, item: item)
+        avPlayer.play()
     }
 
     public func updateNowPlaying(station: Station, trackTitle: String, artworkData: Data?) {

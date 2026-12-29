@@ -17,13 +17,16 @@ struct StationRowView: View {
     let isCurrentlyPlaying: Bool
     let onPlayTapped: () -> Void
 
-    @State private var isEditing = false
     @State private var editName = ""
     @State private var editStreamUri = ""
     @State private var validatedStreamContent: String?
     @State private var isProbingUri = false
     @State private var selectedPhotoItem: PhotosPickerItem?
     @State private var showEditSheet = false
+
+    private var isEditing: Bool {
+        coordinator.expandedStationUuid == station.uuid
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -178,7 +181,7 @@ struct StationRowView: View {
             HStack {
                 Spacer()
                 Button("Cancel") {
-                    isEditing = false
+                    coordinator.setExpandedStationUuid(nil)
                 }
                 .foregroundStyle(.secondary)
                 .accessibilityIdentifier("station_cancel_button")
@@ -197,7 +200,7 @@ struct StationRowView: View {
                         newStreamContent: contentToSave,
                         markNameManuallySet: true
                     )
-                    isEditing = false
+                    coordinator.setExpandedStationUuid(nil)
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(!canSaveInlineEdit)
@@ -225,7 +228,7 @@ struct StationRowView: View {
         editName = station.name
         editStreamUri = station.getStreamUri()
         validatedStreamContent = station.streamContent
-        isEditing = true
+        coordinator.setExpandedStationUuid(station.uuid)
     }
 
     private func handleStreamURITextChange(_ newValue: String) {

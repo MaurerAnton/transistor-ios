@@ -61,11 +61,15 @@ public final class FileCollectionStore: CollectionStorageProtocol {
         return docs.appendingPathComponent("TransistorData", isDirectory: true)
     }
 
-    /// Custom JSON encoder/decoder supporting both ISO/epoch dates and Transistor's legacy Gson date format (`M/d/yy h:mm a` or RFC 2822).
+    /// Custom JSON encoder/decoder using upstream Android Gson date format ("M/d/yy h:mm a")
+    /// while continuing to decode Gson, RFC 2822, ISO 8601, and epoch timestamps on read.
     private static func makeEncoder() -> JSONEncoder {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        encoder.dateEncodingStrategy = .iso8601
+        encoder.dateEncodingStrategy = .custom { date, encoder in
+            var container = encoder.singleValueContainer()
+            try container.encode(DateTimeHelper.convertToGsonFormat(date))
+        }
         return encoder
     }
 
@@ -74,16 +78,17 @@ public final class FileCollectionStore: CollectionStorageProtocol {
         decoder.dateDecodingStrategy = .custom { decoder in
             let container = try decoder.singleValueContainer()
             if let str = try? container.decode(String.self) {
+                if let gson = DateTimeHelper.convertFromGsonFormat(str) {
+                    return gson
+                }
                 if let iso = ISO8601DateFormatter().date(from: str) {
                     return iso
                 }
-                for fmt in ["M/d/yy h:mm a", "M/d/yy hh:mm a", "M/d/yy H:mm", "yyyy-MM-dd'T'HH:mm:ssZ"] {
-                    let df = DateFormatter()
-                    df.locale = Locale(identifier: "en_US_POSIX")
-                    df.dateFormat = fmt
-                    if let d = df.date(from: str) { return d }
+                let rfc = DateTimeHelper.convertFromRfc2822(str)
+                if rfc != TransistorKeys.defaultDate {
+                    return rfc
                 }
-                return DateTimeHelper.convertFromRfc2822(str)
+                return rfc
             }
             if let secs = try? container.decode(Double.self) {
                 return Date(timeIntervalSince1970: secs)

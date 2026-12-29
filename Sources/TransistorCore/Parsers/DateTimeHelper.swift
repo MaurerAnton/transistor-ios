@@ -46,6 +46,24 @@ public enum DateTimeHelper {
         return f.string(from: date)
     }
 
+    /// Converts Date to upstream Android Gson date format ("M/d/yy h:mm a", en_US_POSIX),
+    /// matching FileHelper.kt:407 for cross-platform collection.json compatibility.
+    public static func convertToGsonFormat(_ date: Date) -> String {
+        let f = makeFormatter("M/d/yy h:mm a")
+        return f.string(from: date)
+    }
+
+    /// Parses upstream Android Gson date formats ("M/d/yy h:mm a", "M/d/yy hh:mm a", "M/d/yy H:mm").
+    public static func convertFromGsonFormat(_ dateString: String) -> Date? {
+        let trimmed = dateString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        for fmt in ["M/d/yy h:mm a", "M/d/yy hh:mm a", "M/d/yy H:mm"] {
+            let f = makeFormatter(fmt)
+            if let d = f.date(from: trimmed) { return d }
+        }
+        return nil
+    }
+
     /// Converts milliseconds to "MM:SS" format (matches convertToMinutesAndSeconds).
     public static func convertToMinutesAndSeconds(milliseconds: Int64, negativeValue: Bool = false) -> String {
         let totalSeconds = max(0, milliseconds / 1000)

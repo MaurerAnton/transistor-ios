@@ -27,7 +27,8 @@ struct TransistorApp: App {
             prefs = store
             storageRoot = FileManager.default.temporaryDirectory.appendingPathComponent("TransistorUITest-\(UUID().uuidString)", isDirectory: true)
         } else {
-            prefs = UserDefaultsPreferencesStore()
+            let store = UserDefaultsPreferencesStore()
+            prefs = store
             storageRoot = FileCollectionStore.defaultRootDirectory()
         }
 
@@ -79,6 +80,7 @@ struct TransistorApp: App {
             imageService: imageService,
             player: player
         )
+        (prefs as? UserDefaultsPreferencesStore)?.startTrackingState()
         _coordinator = StateObject(wrappedValue: coord)
     }
 
@@ -87,7 +89,14 @@ struct TransistorApp: App {
             StationListView()
                 .environmentObject(coordinator)
                 .preferredColorScheme(coordinator.themeMode.colorScheme)
-                .tint(coordinator.dynamicColorsEnabled ? .accentColor : TransistorPalette.brandAccent)
+                .tint(coordinator.dynamicColorsEnabled
+                    ? Color(argb: coordinator.activeAccentARGB, fallback: TransistorPalette.brandAccent)
+                    : TransistorPalette.brandAccent)
+                .onOpenURL { url in
+                    Task {
+                        await coordinator.handleLaunchURL(url)
+                    }
+                }
         }
     }
 }

@@ -72,7 +72,6 @@ public final class StreamProbeService: StreamProbingProtocol, @unchecked Sendabl
             var request = URLRequest(url: url)
             // Use ranged GET so Icecast/Shoutcast servers that ignore HEAD still return headers + initial playlist lines
             request.httpMethod = "GET"
-            request.setValue("1", forHTTPHeaderField: "Range")
             request.setValue("bytes=0-4095", forHTTPHeaderField: "Range")
             request.setValue(TransistorKeys.userAgent, forHTTPHeaderField: "User-Agent")
             request.timeoutInterval = 15
@@ -203,6 +202,7 @@ public enum StationURLFactory {
         lastCheckedAddress: String = "",
         probeService: StreamProbingProtocol,
         allowLocalNetwork: Bool = true,
+        contentTypeDetector: ((String) async -> String)? = nil,
         now: Date = Date()
     ) async throws -> [Station] {
         let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -220,6 +220,19 @@ public enum StationURLFactory {
                 ? try await probeService.downloadPlaylistLines(probe.finalURL)
                 : probe.playlistLines
             let text = lines.joined(separator: "\n")
+            if let detector = contentTypeDetector {
+                let entries = M3UParser.parseEntries(text: text, baseURL: baseURL)
+                var detected: [String: String] = [:]
+                for entry in entries {
+                    detected[entry.streamUri] = await detector(entry.streamUri)
+                }
+                return M3UParser.parseStations(
+                    text: text,
+                    baseURL: baseURL,
+                    now: now,
+                    contentTypeDetector: { detected[$0] ?? TransistorKeys.mimeTypeUnsupported }
+                )
+            }
             return M3UParser.parseStations(text: text, baseURL: baseURL, now: now)
         }
 
@@ -229,6 +242,19 @@ public enum StationURLFactory {
                 ? try await probeService.downloadPlaylistLines(probe.finalURL)
                 : probe.playlistLines
             let text = lines.joined(separator: "\n")
+            if let detector = contentTypeDetector {
+                let entries = PLSParser.parseEntries(text: text, baseURL: baseURL)
+                var detected: [String: String] = [:]
+                for entry in entries {
+                    detected[entry.streamUri] = await detector(entry.streamUri)
+                }
+                return PLSParser.parseStations(
+                    text: text,
+                    baseURL: baseURL,
+                    now: now,
+                    contentTypeDetector: { detected[$0] ?? TransistorKeys.mimeTypeUnsupported }
+                )
+            }
             return PLSParser.parseStations(text: text, baseURL: baseURL, now: now)
         }
 
@@ -237,7 +263,7 @@ public enum StationURLFactory {
             if lastCheckedAddress == trimmed {
                 return []
             }
-            let resolvedUri = probe.finalURL.isEmpty ? trimmed : trimmed
+            let resolvedUri = probe.finalURL.isEmpty ? trimmed : probe.finalURL
             var name = probe.icyName.trimmingCharacters(in: .whitespacesAndNewlines)
             if name.isEmpty { name = trimmed }
             let station = Station(
@@ -262,6 +288,7 @@ public enum StationURLFactory {
         content: String,
         fileName: String,
         mimeTypeHint: String? = nil,
+        contentTypeDetector: ((String) -> String)? = nil,
         now: Date = Date()
     ) -> [Station] {
         let contentLower = content.lowercased()
@@ -277,9 +304,9 @@ public enum StationURLFactory {
 
         var stations: [Station] = []
         if TransistorKeys.mimeTypesPLS.contains(detectedMime) || contentLower.contains("[playlist]") {
-            stations = PLSParser.parseStations(text: content, now: now)
+            stations = PLSParser.parseStations(text: content, now: now, contentTypeDetector: contentTypeDetector)
         } else {
-            stations = M3UParser.parseStations(text: content, now: now)
+            stations = M3UParser.parseStations(text: content, now: now, contentTypeDetector: contentTypeDetector)
         }
 
         let fallbackName = (fileName as NSString).deletingPathExtension

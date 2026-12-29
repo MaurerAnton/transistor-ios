@@ -26,12 +26,14 @@ public enum BackupArchiveError: Error, LocalizedError, Equatable {
     case invalidArchive
     case zipSlipDetected(String)
     case compressionFailed
+    case crcMismatch(String)
 
     public var errorDescription: String? {
         switch self {
         case .invalidArchive: return "The archive file is invalid or corrupted."
         case .zipSlipDetected(let path): return "Unsafe archive entry path: \(path)"
         case .compressionFailed: return "Unable to decompress archive entry."
+        case .crcMismatch(let path): return "Checksum mismatch for archive entry: \(path)"
         }
     }
 }
@@ -155,6 +157,7 @@ public enum ZipArchiveCodec {
                 throw BackupArchiveError.invalidArchive
             }
             let method = data.readUInt16LE(at: cursor + 10) ?? 0
+            let expectedCRC32 = data.readUInt32LE(at: cursor + 16) ?? 0
             let compSize = Int(data.readUInt32LE(at: cursor + 20) ?? 0)
             let uncompSize = Int(data.readUInt32LE(at: cursor + 24) ?? 0)
             let nameLen = Int(data.readUInt16LE(at: cursor + 28) ?? 0)
@@ -187,6 +190,14 @@ public enum ZipArchiveCodec {
             } else {
                 throw BackupArchiveError.compressionFailed
             }
+
+            guard payload.count == uncompSize else {
+                throw BackupArchiveError.crcMismatch(path)
+            }
+            let actualCRC32 = crc32(payload)
+            guard actualCRC32 == expectedCRC32 else {
+                throw BackupArchiveError.crcMismatch(path)
+            }
             entries.append(ZipEntryItem(path: path, data: payload))
         }
 
@@ -206,7 +217,16 @@ public enum ZipArchiveCodec {
     }
 
     private static func inflateRawDeflate(_ data: Data, expectedSize: Int) throws -> Data {
-        guard !data.isEmpty else { return Data() }
+        if expectedSize == 0 {
+            // Valid 0-byte deflated entry may carry an empty raw deflate block (0x03 0x00) or no bytes
+            if data.isEmpty || data == Data([0x03, 0x00]) {
+                return Data()
+            }
+        }
+        guard !data.isEmpty else {
+            if expectedSize == 0 { return Data() }
+            throw BackupArchiveError.compressionFailed
+        }
         let bufferSize = max(expectedSize, data.count * 4, 16384)
         var destination = [UInt8](repeating: 0, count: bufferSize)
         let inputPtr = [UInt8](data)
@@ -221,6 +241,9 @@ public enum ZipArchiveCodec {
                     COMPRESSION_ZLIB
                 )
             }
+        }
+        if decodedCount == 0 && expectedSize == 0 {
+            return Data()
         }
         guard decodedCount > 0 else {
             throw BackupArchiveError.compressionFailed

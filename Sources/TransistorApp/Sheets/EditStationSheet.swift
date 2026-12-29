@@ -79,12 +79,21 @@ struct EditStationSheet: View {
                         .textSelection(.enabled)
 
                     Button {
-                        UIPasteboard.general.string = station.getStreamUri()
+                        coordinator.copyToClipboard(station.getStreamUri())
                         coordinator.showToast("Copied to clipboard.")
                     } label: {
                         Label("Copy Stream URL", systemImage: "doc.on.doc")
                     }
                     .accessibilityIdentifier("edit_station_copy_url_button")
+
+                    Button {
+                        let shortcutURL = TransistorLaunchAction.shortcutURL(forStationUuid: station.uuid)
+                        coordinator.copyToClipboard(shortcutURL.absoluteString)
+                        coordinator.showToast("Copied shortcut URL.")
+                    } label: {
+                        Label("Copy Shortcut URL", systemImage: "link")
+                    }
+                    .accessibilityIdentifier("edit_station_copy_shortcut_button")
                 }
             }
             .navigationTitle("Edit Station")

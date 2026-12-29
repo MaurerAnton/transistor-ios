@@ -276,4 +276,108 @@ final class RadioBrowserAndProbeTests: XCTestCase {
         XCTAssertEqual(updated.stations[0].bitrate, 256)
         XCTAssertEqual(updated.stations[0].remoteImageLocation, "https://new.example.com/fav.png")
     }
+
+    func testProbeSendsExactRangeHeaderAndPreservesRedirectFinalURL() async throws {
+        var sawRangeHeader: String?
+        MockURLProtocol.requestHandler = { request in
+            if request.url!.path == "/direct-redirect" {
+                sawRangeHeader = request.value(forHTTPHeaderField: "Range")
+                let headers = ["Location": "/resolved-stream.mp3"]
+                let resp = HTTPURLResponse(url: request.url!, statusCode: 302, httpVersion: nil, headerFields: headers)!
+                return (resp, Data())
+            }
+            let headers = ["Content-Type": "audio/mpeg", "icy-name": "Redirected FM"]
+            let resp = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: headers)!
+            return (resp, Data())
+        }
+
+        let probe = StreamProbeService(session: mockSession)
+        let stations = try await StationURLFactory.createStations(
+            from: "https://radio.example.com/direct-redirect",
+            probeService: probe,
+            allowLocalNetwork: true
+        )
+        XCTAssertEqual(sawRangeHeader, "bytes=0-4095")
+        XCTAssertEqual(stations.count, 1)
+        XCTAssertEqual(stations[0].getStreamUri(), "https://radio.example.com/resolved-stream.mp3")
+        XCTAssertEqual(stations[0].remoteStationLocation, "https://radio.example.com/direct-redirect")
+    }
+
+    func testStationUpdaterRateLimitGuardAndForceOverride() async {
+        var currentTime = Date(timeIntervalSince1970: 1_700_000_000)
+        let prefs = InMemoryPreferencesStore()
+        let service = RadioBrowserService(session: mockSession, preferences: prefs, mirrors: ["de1.api.radio-browser.info"])
+        MockURLProtocol.requestHandler = { request in
+            let json = """
+            [{"changeuuid":"c3","stationuuid":"rb-1","name":"Fresh FM","url":"http://fresh.example.com/s","url_resolved":"http://fresh.example.com/s","homepage":"","favicon":"","codec":"MP3","bitrate":128}]
+            """
+            let resp = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (resp, Data(json.utf8))
+        }
+
+        let station = Station(uuid: "b1", name: "Old FM", streamUris: ["http://old.example.com/s"], streamContent: "audio/mpeg", radioBrowserStationUuid: "rb-1")
+        let collection = Collection(stations: [station])
+
+        let updater = StationUpdater(
+            radioBrowser: service,
+            probeService: StreamProbeService(session: mockSession),
+            preferences: prefs,
+            nowProvider: { currentTime }
+        )
+
+        // First update succeeds
+        let (_, first) = await updater.updateCollection(collection)
+        XCTAssertFalse(first.rateLimited)
+        XCTAssertEqual(first.updatedCount, 1)
+
+        // Second update 30s later is rate-limited (min 180s)
+        currentTime = currentTime.addingTimeInterval(30)
+        let (_, second) = await updater.updateCollection(collection)
+        XCTAssertTrue(second.rateLimited)
+        XCTAssertEqual(second.updatedCount, 0)
+
+        // Force override bypasses rate limit
+        let (_, forced) = await updater.updateCollection(collection, force: true)
+        XCTAssertFalse(forced.rateLimited)
+        XCTAssertEqual(forced.updatedCount, 1)
+
+        // After 180s elapsed, update is allowed again
+        currentTime = currentTime.addingTimeInterval(180)
+        let (_, third) = await updater.updateCollection(collection)
+        XCTAssertFalse(third.rateLimited)
+        XCTAssertEqual(third.updatedCount, 1)
+    }
+
+    func testPlaylistParsersFilterUnsupportedEntriesWithContentTypeDetector() {
+        let m3u = """
+        #EXTM3U
+        #EXTINF:-1,Good MP3
+        http://good.example.com/stream.mp3
+        #EXTINF:-1,HTML Page
+        http://html.example.com/index.html
+        #EXTINF:-1,Good AAC
+        http://good.example.com/stream.aac
+        """
+        let m3uStations = M3UParser.parseStations(text: m3u) { uri in
+            if uri.contains(".mp3") { return "audio/mpeg" }
+            if uri.contains(".aac") { return "audio/aac" }
+            return "text/html"
+        }
+        XCTAssertEqual(m3uStations.count, 2)
+        XCTAssertEqual(m3uStations.map { $0.name }, ["Good MP3", "Good AAC"])
+        XCTAssertEqual(m3uStations[0].streamContent, "audio/mpeg")
+
+        let pls = """
+        [playlist]
+        File1=http://good.example.com/stream.mp3
+        Title1=Good PLS
+        File2=http://bad.example.com/page
+        Title2=Bad PLS
+        """
+        let plsStations = PLSParser.parseStations(text: pls) { uri in
+            uri.contains(".mp3") ? "audio/mpeg" : "text/html"
+        }
+        XCTAssertEqual(plsStations.count, 1)
+        XCTAssertEqual(plsStations[0].name, "Good PLS")
+    }
 }

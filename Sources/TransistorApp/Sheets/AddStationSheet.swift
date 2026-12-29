@@ -36,6 +36,7 @@ struct AddStationSheet: View {
     @State private var noResults = false
     @State private var errorMessage: String?
     @State private var searchTask: Task<Void, Never>?
+    @State private var debounceTask: Task<Void, Never>?
 
     private var isUITest: Bool {
         let args = ProcessInfo.processInfo.arguments
@@ -134,7 +135,11 @@ struct AddStationSheet: View {
                     .autocorrectionDisabled()
                     .submitLabel(.search)
                     .onSubmit {
+                        debounceTask?.cancel()
                         performSearch()
+                    }
+                    .onChange(of: query) { newValue in
+                        scheduleDebouncedSearch(for: newValue)
                     }
                     .accessibilityIdentifier("add_station_search_field")
 
@@ -433,7 +438,26 @@ struct AddStationSheet: View {
         }
     }
 
+    private func scheduleDebouncedSearch(for newValue: String) {
+        debounceTask?.cancel()
+        let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            searchTask?.cancel()
+            isSearching = false
+            searchResults = []
+            noResults = false
+            return
+        }
+        debounceTask = Task { @MainActor in
+            let nanos = UInt64(TransistorKeys.searchDebounceInterval * 1_000_000_000)
+            try? await Task.sleep(nanoseconds: nanos)
+            guard !Task.isCancelled else { return }
+            performSearch()
+        }
+    }
+
     private func stopSearch() {
+        debounceTask?.cancel()
         searchTask?.cancel()
         coordinator.radioBrowser.stopSearch()
     }

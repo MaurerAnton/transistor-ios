@@ -38,6 +38,11 @@ targets:
       properties:
         CFBundleDisplayName: Transistor
         CFBundleShortVersionString: "1.0.0"
+        CFBundleURLTypes:
+          - CFBundleTypeRole: Viewer
+            CFBundleURLName: com.maureranton.transistor
+            CFBundleURLSchemes:
+              - transistor
         CFBundleVersion: "1"
         LSRequiresIPhoneOS: true
         UIBackgroundModes:

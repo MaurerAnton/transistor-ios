@@ -61,6 +61,21 @@ final class MockAudioPlayer: AudioPlayerProtocol {
     }
 }
 
+final class MockNetworkMonitor: NetworkMonitoringProtocol {
+    var isConnected: Bool
+    var connectionType: NetworkConnectionType
+    var onStatusChange: ((Bool, NetworkConnectionType) -> Void)?
+    var started = false
+
+    init(isConnected: Bool = true, connectionType: NetworkConnectionType = .wifi) {
+        self.isConnected = isConnected
+        self.connectionType = connectionType
+    }
+
+    func start() { started = true }
+    func stop() { started = false }
+}
+
 final class CoordinatorTests: XCTestCase {
     private var tempRoot: URL!
     private var prefs: InMemoryPreferencesStore!
@@ -84,7 +99,9 @@ final class CoordinatorTests: XCTestCase {
             radioBrowser: radioBrowser,
             probeService: probe,
             player: player,
-            sleepTimerClock: clock
+            sleepTimerClock: clock,
+            networkMonitor: MockNetworkMonitor(),
+            startNetworkMonitor: false
         )
     }
 
@@ -227,5 +244,233 @@ final class CoordinatorTests: XCTestCase {
         let restoredFiles = try coordinator.restoreBackupArchiveData(backupData)
         XCTAssertGreaterThanOrEqual(restoredFiles, 1)
         XCTAssertEqual(coordinator.collection.stations.count, 2)
+    }
+
+    func testDeleteAndUndoPreservesStationArtwork() {
+        let station = makeStation(name: "Artwork FM", uri: "http://art.example.com/live")
+        XCTAssertTrue(coordinator.addStation(station))
+
+        let largeBytes = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x11, 0x22])
+        let smallBytes = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x33, 0x44])
+        _ = store.saveStationImage(stationUuid: station.uuid, imageData: largeBytes, small: false)
+        _ = store.saveStationImage(stationUuid: station.uuid, imageData: smallBytes, small: true)
+
+        coordinator.deleteStation(uuid: station.uuid)
+        XCTAssertNil(store.loadStationImageData(for: station, small: false))
+        XCTAssertNil(store.loadStationImageData(for: station, small: true))
+
+        coordinator.undoLastDelete()
+        let restored = coordinator.collection.station(withUuid: station.uuid)
+        XCTAssertNotNil(restored)
+        XCTAssertEqual(store.loadStationImageData(for: restored!, small: false), largeBytes)
+        XCTAssertEqual(store.loadStationImageData(for: restored!, small: true), smallBytes)
+    }
+
+    func testRestoreBackupArchiveSyncsPreferencesAndM3U() throws {
+        let s1 = makeStation(name: "Sync FM", uri: "http://sync.example.com/live", starred: true)
+        XCTAssertTrue(coordinator.addStation(s1))
+        let backupData = try coordinator.createBackupArchiveData()
+
+        // Mutate preferences and delete station before restore
+        coordinator.deleteStation(uuid: s1.uuid)
+        prefs.saveCollectionSize(0)
+        prefs.savePlayerState(PlayerState(stationPosition: -1, stationUuid: "", isPlaying: false, sleepTimerRunning: false))
+
+        let count = try coordinator.restoreBackupArchiveData(backupData)
+        XCTAssertGreaterThanOrEqual(count, 1)
+        XCTAssertEqual(coordinator.collection.stations.count, 1)
+        XCTAssertEqual(prefs.loadCollectionSize(), 1)
+        XCTAssertEqual(prefs.loadCollectionModificationDate().timeIntervalSince1970, coordinator.collection.modificationDate.timeIntervalSince1970, accuracy: 2.0)
+        XCTAssertEqual(prefs.loadPlayerState().stationPosition, 0)
+        XCTAssertEqual(prefs.loadPlayerState().stationUuid, coordinator.collection.stations[0].uuid)
+        XCTAssertFalse(prefs.loadPlayerState().isPlaying)
+
+        let m3uContent = (try? String(contentsOf: store.collectionM3UURL, encoding: .utf8)) ?? ""
+        XCTAssertTrue(m3uContent.contains("Sync FM"))
+    }
+
+    func testSharedRemoteStationLocationWithDistinctActiveStreamUrisAllowed() {
+        let baseURI = "http://playlist.example.com/all.m3u"
+        let a = Station(
+            name: "Stream A",
+            streamUris: ["http://a.example.com/live.mp3"],
+            stream: 0,
+            streamContent: "audio/mpeg",
+            remoteStationLocation: baseURI
+        )
+        let b = Station(
+            name: "Stream B",
+            streamUris: ["http://b.example.com/live.aac"],
+            stream: 0,
+            streamContent: "audio/aac",
+            remoteStationLocation: baseURI
+        )
+        XCTAssertTrue(coordinator.addStation(a))
+        XCTAssertTrue(coordinator.addStation(b))
+        XCTAssertEqual(coordinator.collection.stations.count, 2)
+
+        // Same active stream URI remains a duplicate
+        let duplicateA = Station(
+            name: "Stream A Copy",
+            streamUris: ["http://a.example.com/live.mp3"],
+            stream: 0,
+            streamContent: "audio/mpeg",
+            remoteStationLocation: "http://other.example.com/x.m3u"
+        )
+        XCTAssertFalse(coordinator.addStation(duplicateA))
+    }
+
+    func testDeepLinkParsingAndHandlingPlayStation() async {
+        let s1 = makeStation(name: "Link FM", uri: "http://link.example.com/live")
+        XCTAssertTrue(coordinator.addStation(s1))
+        let uuid = coordinator.collection.stations[0].uuid
+
+        let shortcut = TransistorLaunchAction.shortcutURL(forStationUuid: uuid)
+        XCTAssertEqual(shortcut.absoluteString, "transistor://play-station/\(uuid)")
+        XCTAssertEqual(TransistorLaunchAction.parseURL(shortcut), .playStation(uuid: uuid))
+        XCTAssertEqual(TransistorLaunchAction.parseURL(URL(string: "transistor://play-last")), .playLastStation)
+        XCTAssertEqual(
+            TransistorLaunchAction.parseURL(URL(string: "transistor://playlist?url=http%3A%2F%2Flist.example.com%2Fa.m3u")),
+            .addPlaylistURL("http://list.example.com/a.m3u")
+        )
+
+        await coordinator.handleLaunchURL(shortcut)
+        XCTAssertEqual(coordinator.currentlyPlayingStationUuid, uuid)
+        XCTAssertTrue(coordinator.isPlaying)
+    }
+
+    func testExpandedStationUuidPersistence() {
+        coordinator.setExpandedStationUuid("uuid-A")
+        XCTAssertEqual(coordinator.expandedStationUuid, "uuid-A")
+        XCTAssertEqual(prefs.loadStationListExpandedUuid(), "uuid-A")
+
+        // Single expanded row: setting another replaces previous
+        coordinator.setExpandedStationUuid("uuid-B")
+        XCTAssertEqual(coordinator.expandedStationUuid, "uuid-B")
+        XCTAssertEqual(prefs.loadStationListExpandedUuid(), "uuid-B")
+
+        coordinator.setExpandedStationUuid(nil)
+        XCTAssertEqual(coordinator.expandedStationUuid, "")
+        XCTAssertEqual(prefs.loadStationListExpandedUuid(), "")
+    }
+
+    func testHousekeepingMigrationRunsAndCleansStaleUrisAndLegacyM3U() throws {
+        // Seed legacy .m3u file into temp directory
+        let legacyM3U = store.tempDirectory.appendingPathComponent("legacy-list.m3u")
+        try "#EXTM3U\n#EXTINF:-1,Legacy Migrated FM\nhttp://legacy-migrated.example.com/live\n"
+            .write(to: legacyM3U, atomically: true, encoding: .utf8)
+
+        // Seed collection with a dead Android resource URI
+        let staleStation = Station(
+            uuid: "stale-1",
+            name: "Stale FM",
+            streamUris: ["http://stale.example.com/live"],
+            streamContent: "audio/mpeg",
+            image: "android.resource://com.y20k.transistor/drawable/ic_logo_24dp",
+            smallImage: "android.resource://com.y20k.transistor/drawable/ic_logo_24dp",
+            imageManuallySet: true
+        )
+        XCTAssertTrue(store.saveCollection(Collection(stations: [staleStation])))
+        prefs.saveHouseKeepingNecessaryState(true)
+
+        let fresh = CollectionCoordinator(
+            preferences: prefs,
+            store: store,
+            radioBrowser: RadioBrowserService(preferences: prefs, mirrors: ["de1.api.radio-browser.info"]),
+            probeService: StreamProbeService(),
+            player: player,
+            sleepTimerClock: clock,
+            networkMonitor: MockNetworkMonitor(),
+            startNetworkMonitor: false
+        )
+
+        XCTAssertFalse(prefs.isHouseKeepingNecessary())
+        XCTAssertFalse(FileManager.default.fileExists(atPath: legacyM3U.path))
+        let staleAfter = fresh.collection.station(withUuid: "stale-1")
+        XCTAssertEqual(staleAfter?.image, "")
+        XCTAssertEqual(staleAfter?.smallImage, "")
+        XCTAssertFalse(staleAfter?.imageManuallySet ?? true)
+        XCTAssertEqual(fresh.collection.stations.count, 2)
+    }
+
+    func testOfflineGatingBlocksUpdateCollectionAndStationImages() async {
+        let offlineMonitor = MockNetworkMonitor(isConnected: false, connectionType: .unavailable)
+        let offlineCoord = CollectionCoordinator(
+            preferences: prefs,
+            store: store,
+            radioBrowser: RadioBrowserService(preferences: prefs, mirrors: ["de1.api.radio-browser.info"]),
+            probeService: StreamProbeService(),
+            player: player,
+            sleepTimerClock: clock,
+            networkMonitor: offlineMonitor,
+            startNetworkMonitor: false
+        )
+        XCTAssertFalse(offlineCoord.isNetworkConnected)
+
+        let outcome = await offlineCoord.updateCollectionFromServers()
+        XCTAssertEqual(outcome.updatedCount, 0)
+        XCTAssertEqual(offlineCoord.toastMessage, "Connect to the Internet.")
+
+        offlineCoord.toastMessage = nil
+        await offlineCoord.updateAllStationImages()
+        XCTAssertEqual(offlineCoord.toastMessage, "Connect to the Internet.")
+    }
+
+    func testDefaultAllowLocalStreamsConsistentAndFalse() {
+        let suite = "com.maureranton.transistor.tests.defaults.\(UUID().uuidString)"
+        let udStore = UserDefaultsPreferencesStore(suiteName: suite)
+        udStore.resetAll()
+        XCTAssertFalse(udStore.loadAllowLocalStreams())
+        XCTAssertFalse(InMemoryPreferencesStore().loadAllowLocalStreams())
+        XCTAssertFalse(AVStreamPlayer().allowLocalStreams)
+
+        // Verify coordinator picks up false default
+        let coord = CollectionCoordinator(
+            preferences: udStore,
+            store: store,
+            radioBrowser: RadioBrowserService(preferences: udStore, mirrors: ["de1.api.radio-browser.info"]),
+            probeService: StreamProbeService(),
+            player: player,
+            sleepTimerClock: clock,
+            networkMonitor: MockNetworkMonitor(),
+            startNetworkMonitor: false
+        )
+        XCTAssertFalse(coord.allowLocalStreamsEnabled)
+    }
+
+    func testDynamicColorsAccentDerivesFromStationArtworkColor() {
+        let blueStation = Station(
+            uuid: "dyn-1",
+            name: "Blue FM",
+            streamUris: ["http://blue.example.com/live"],
+            streamContent: "audio/mpeg",
+            imageColor: 0xFF2266CC
+        )
+        XCTAssertTrue(coordinator.addStation(blueStation))
+        coordinator.setDynamicColors(false)
+        let brandColor = coordinator.activeAccentARGB
+        XCTAssertEqual(brandColor, 0xFFDF759B)
+
+        coordinator.setDynamicColors(true)
+        let dynamicColor = coordinator.activeAccentARGB
+        XCTAssertEqual(dynamicColor, 0xFF2266CC)
+        XCTAssertNotEqual(dynamicColor, brandColor)
+    }
+
+    func testMetadataHistoryFullCopyUsesInjectedClipboard() {
+        var copied: String?
+        coordinator.clipboardCopyHandler = { copied = $0 }
+        coordinator.audioPlayerDidUpdateMetadata("Artist One - Track One")
+        coordinator.audioPlayerDidUpdateMetadata("Artist Two - Track Two")
+        coordinator.copyMetadataHistoryToClipboard()
+        XCTAssertEqual(copied, "Artist One - Track One\nArtist Two - Track Two\n")
+    }
+
+    func testReconnectURLPreservesQueryTokenWithoutDoubleEncoding() {
+        let raw = "https://stream.example.com/live?token=abc%2F123&fmt=mp3"
+        let resolved = AVStreamPlayer.resolveStreamURL(from: raw)
+        XCTAssertNotNil(resolved)
+        XCTAssertEqual(resolved?.absoluteString, raw)
+        XCTAssertFalse(resolved?.absoluteString.contains("%252F") ?? true)
     }
 }

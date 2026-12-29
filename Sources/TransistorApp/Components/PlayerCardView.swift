@@ -13,6 +13,7 @@ import TransistorCore
 struct PlayerCardView: View {
     @EnvironmentObject var coordinator: CollectionCoordinator
     let station: Station
+    var isDimmed: Bool = false
     @State private var isExpanded = false
     @State private var copiedFeedback = false
 
@@ -31,6 +32,8 @@ struct PlayerCardView: View {
                 .fill(playerBackgroundColor)
                 .shadow(color: .black.opacity(0.18), radius: 10, x: 0, y: 4)
         )
+        .opacity(isDimmed ? 0.5 : 1.0)
+        .animation(.easeInOut(duration: 0.25), value: isDimmed)
         .padding(.horizontal, 10)
         .padding(.bottom, 10)
         .accessibilityElement(children: .contain)
@@ -141,15 +144,14 @@ struct PlayerCardView: View {
                         .foregroundStyle(.secondary)
                     Spacer()
                     Button {
-                        UIPasteboard.general.string = activeMetadataText
-                        flashCopied()
+                        copyMetadataHistory()
                     } label: {
                         Image(systemName: "doc.on.doc")
                             .font(.subheadline)
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("player_metadata_copy_button")
-                    .accessibilityLabel("Copy the now playing information")
+                    .accessibilityLabel("Copy metadata history")
                 }
 
                 HStack(spacing: 8) {
@@ -169,6 +171,10 @@ struct PlayerCardView: View {
                         .lineLimit(1)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 4)
+                        .contentShape(Rectangle())
+                        .onLongPressGesture(minimumDuration: 0.4) {
+                            copyMetadataHistory()
+                        }
                         .accessibilityIdentifier("player_metadata_history_text")
 
                     Button {
@@ -266,7 +272,7 @@ struct PlayerCardView: View {
                         .font(.title2)
                         .foregroundStyle(.white)
                         .frame(width: 44, height: 44)
-                        .background(Circle().fill(TransistorPalette.brandAccent))
+                        .background(Circle().fill(Color.resolveAccent(dynamicEnabled: coordinator.dynamicColorsEnabled, station: coordinator.currentStation)))
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("player_play_pause_button")
@@ -287,7 +293,12 @@ struct PlayerCardView: View {
     }
 
     private func copyStreamURL() {
-        UIPasteboard.general.string = station.getStreamUri()
+        coordinator.copyToClipboard(station.getStreamUri())
+        flashCopied()
+    }
+
+    private func copyMetadataHistory() {
+        coordinator.copyMetadataHistoryToClipboard()
         flashCopied()
     }
 

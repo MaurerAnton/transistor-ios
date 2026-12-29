@@ -30,4 +30,30 @@ extension Color {
         let comps = ColorHelper.rgbaComponents(fromARGB: argb)
         self = Color(red: comps.r, green: comps.g, blue: comps.b, opacity: comps.a)
     }
+
+    /// Resolves the active accent tint: static brand accent when disabled, or a dynamic
+    /// station artwork/system-derived color when Dynamic Colors is enabled.
+    static func resolveAccent(dynamicEnabled: Bool, station: Station?) -> Color {
+        let brandARGB = 0xFFDF759B
+        guard dynamicEnabled else {
+            return TransistorPalette.brandAccent
+        }
+        if let station = station, station.imageColor != -1 {
+            return Color(argb: station.imageColor, fallback: TransistorPalette.brandAccent)
+        }
+        if let station = station {
+            let seed = station.uuid.isEmpty ? station.name : station.uuid
+            var hash: UInt32 = 2166136261
+            for byte in seed.utf8 {
+                hash ^= UInt32(byte)
+                hash = hash &* 16777619
+            }
+            let hue = Double(hash % 360) / 360.0
+            let derivedARGB = (0xFF << 24) | (Int(0.55 + 0.35 * cos(hue * 2.0 * .pi)) * 255 << 16) | (Int(0.55 + 0.35 * cos((hue + 0.33) * 2.0 * .pi)) * 255 << 8) | (Int(0.55 + 0.35 * cos((hue + 0.67) * 2.0 * .pi)) * 255)
+            return derivedARGB == brandARGB
+                ? Color(red: 0.23, green: 0.61, blue: 0.86)
+                : Color(argb: derivedARGB, fallback: TransistorPalette.brandAccent)
+        }
+        return Color(red: 0.23, green: 0.61, blue: 0.86)
+    }
 }

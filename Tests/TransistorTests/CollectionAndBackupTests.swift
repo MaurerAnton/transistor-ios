@@ -8,6 +8,7 @@
 //
 
 import XCTest
+import Compression
 @testable import TransistorCore
 
 final class CollectionAndBackupTests: XCTestCase {
@@ -207,5 +208,140 @@ final class CollectionAndBackupTests: XCTestCase {
         XCTAssertEqual(DateTimeHelper.getReadableByteCount(bytes: 512, si: true), "512 B")
         XCTAssertEqual(DateTimeHelper.getReadableByteCount(bytes: 1500, si: true), "1.5 kB")
         XCTAssertEqual(DateTimeHelper.getReadableByteCount(bytes: 2048, si: false), "2.0 KiB")
+    }
+
+    func testGsonDateFormatRoundTripEncodingAndDecoding() throws {
+        let now = Date(timeIntervalSince1970: 1710510600)
+        let gsonStr = DateTimeHelper.convertToGsonFormat(now)
+        // Must match upstream Android Gson pattern M/d/yy h:mm a (e.g., "3/15/24 4:30 PM")
+        let regex = try NSRegularExpression(pattern: #"^\d{1,2}/\d{1,2}/\d{2} \d{1,2}:\d{2} (AM|PM)$"#)
+        let range = NSRange(location: 0, length: gsonStr.utf16.count)
+        XCTAssertNotNil(regex.firstMatch(in: gsonStr, range: range), "Unexpected Gson date format: \(gsonStr)")
+
+        let parsed = DateTimeHelper.convertFromGsonFormat(gsonStr)
+        XCTAssertNotNil(parsed)
+        XCTAssertEqual(parsed?.timeIntervalSince1970 ?? 0, now.timeIntervalSince1970, accuracy: 60.0)
+
+        let station = Station(uuid: "gson-1", name: "Gson FM", streamUris: ["http://gson.example.com/s"], streamContent: "audio/mpeg", modificationDate: now)
+        let collection = Collection(stations: [station], modificationDate: now)
+        let encoded = try store.encodeCollectionJSON(collection)
+        let jsonString = String(data: encoded, encoding: .utf8) ?? ""
+        XCTAssertTrue(jsonString.contains("modificationDate"))
+        // Must encode as Gson string, not ISO8601
+        XCTAssertFalse(jsonString.contains("T"))
+        let decoded = try store.decodeCollectionJSON(encoded)
+        XCTAssertEqual(decoded.stations.count, 1)
+        XCTAssertEqual(decoded.stations[0].uuid, "gson-1")
+        XCTAssertEqual(decoded.stations[0].modificationDate.timeIntervalSince1970, now.timeIntervalSince1970, accuracy: 60.0)
+    }
+
+    // MARK: - ZIP DEFLATE & CRC-32 Tests
+
+    private func deflateRaw(_ input: Data) -> Data {
+        guard !input.isEmpty else { return Data() }
+        let dstCapacity = max(input.count * 2 + 64, 1024)
+        var dst = [UInt8](repeating: 0, count: dstCapacity)
+        let src = [UInt8](input)
+        let written = dst.withUnsafeMutableBufferPointer { dstPtr in
+            src.withUnsafeBufferPointer { srcPtr in
+                compression_encode_buffer(
+                    dstPtr.baseAddress!,
+                    dstCapacity,
+                    srcPtr.baseAddress!,
+                    src.count,
+                    nil,
+                    COMPRESSION_ZLIB
+                )
+            }
+        }
+        return Data(dst.prefix(written))
+    }
+
+    private func buildDeflateZip(path: String, payload: Data, corruptCRC: Bool = false) -> Data {
+        let nameData = Data(path.utf8)
+        let compressed = deflateRaw(payload)
+        let crc = corruptCRC ? (ZipArchiveCodec.crc32(payload) ^ 0xDEADBEEF) : ZipArchiveCodec.crc32(payload)
+        let compSize = UInt32(compressed.count)
+        let uncompSize = UInt32(payload.count)
+
+        var archive = Data()
+        archive.appendLE32(0x04034b50)
+        archive.appendLE16(20)
+        archive.appendLE16(0)
+        archive.appendLE16(8) // DEFLATE
+        archive.appendLE16(0)
+        archive.appendLE16(0)
+        archive.appendLE32(crc)
+        archive.appendLE32(compSize)
+        archive.appendLE32(uncompSize)
+        archive.appendLE16(UInt16(nameData.count))
+        archive.appendLE16(0)
+        archive.append(nameData)
+        archive.append(compressed)
+
+        let cdOffset = UInt32(archive.count)
+        var cd = Data()
+        cd.appendLE32(0x02014b50)
+        cd.appendLE16(20)
+        cd.appendLE16(20)
+        cd.appendLE16(0)
+        cd.appendLE16(8) // DEFLATE
+        cd.appendLE16(0)
+        cd.appendLE16(0)
+        cd.appendLE32(crc)
+        cd.appendLE32(compSize)
+        cd.appendLE32(uncompSize)
+        cd.appendLE16(UInt16(nameData.count))
+        cd.appendLE16(0)
+        cd.appendLE16(0)
+        cd.appendLE16(0)
+        cd.appendLE16(0)
+        cd.appendLE32(0)
+        cd.appendLE32(0)
+        cd.append(nameData)
+
+        let cdSize = UInt32(cd.count)
+        archive.append(cd)
+        archive.appendLE32(0x06054b50)
+        archive.appendLE16(0)
+        archive.appendLE16(0)
+        archive.appendLE16(1)
+        archive.appendLE16(1)
+        archive.appendLE32(cdSize)
+        archive.appendLE32(cdOffset)
+        archive.appendLE16(0)
+        return archive
+    }
+
+    func testZipDeflateRoundTripZeroByteAndCRCMismatch() throws {
+        let payload = Data(String(repeating: "Transistor DEFLATE verification payload ", count: 20).utf8)
+        let archive = buildDeflateZip(path: "collection/collection.json", payload: payload)
+        let decoded = try ZipArchiveCodec.decode(archive)
+        XCTAssertEqual(decoded.count, 1)
+        XCTAssertEqual(decoded[0].path, "collection/collection.json")
+        XCTAssertEqual(decoded[0].data, payload)
+
+        // Valid 0-byte DEFLATE entry
+        let emptyArchive = buildDeflateZip(path: "images/empty.bin", payload: Data())
+        let decodedEmpty = try ZipArchiveCodec.decode(emptyArchive)
+        XCTAssertEqual(decodedEmpty.count, 1)
+        XCTAssertEqual(decodedEmpty[0].data, Data())
+
+        // Corrupted CRC-32 must be rejected cleanly
+        let corruptArchive = buildDeflateZip(path: "collection/bad.json", payload: payload, corruptCRC: true)
+        XCTAssertThrowsError(try ZipArchiveCodec.decode(corruptArchive)) { error in
+            XCTAssertEqual(error as? BackupArchiveError, .crcMismatch("collection/bad.json"))
+        }
+    }
+}
+
+private extension Data {
+    mutating func appendLE16(_ value: UInt16) {
+        var le = value.littleEndian
+        Swift.withUnsafeBytes(of: &le) { append(contentsOf: $0) }
+    }
+    mutating func appendLE32(_ value: UInt32) {
+        var le = value.littleEndian
+        Swift.withUnsafeBytes(of: &le) { append(contentsOf: $0) }
     }
 }

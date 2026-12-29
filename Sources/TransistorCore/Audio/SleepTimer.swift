@@ -88,6 +88,36 @@ public final class SleepTimer {
         resume()
     }
 
+    /// Restores an active sleep timer from persisted player state (e.g. after app relaunch),
+    /// paused at `remaining` seconds so playback resumption can continue counting down.
+    public func restorePausedRemaining(_ remaining: TimeInterval) {
+        guard remaining > 0 else {
+            restoreFromPreferences()
+            return
+        }
+        clock.invalidate()
+        endDate = nil
+        pausedRemaining = remaining
+        running = true
+        isPaused = true
+        preferences.saveSleepTimerRunning(true)
+        onTick?(remaining, true)
+    }
+
+    /// Restores persisted sleep timer running state on launch (matches BasePlayerService.onCreate).
+    public func restoreFromPreferences() {
+        let persistedRunning = preferences.loadSleepTimerRunning()
+        if persistedRunning {
+            restorePausedRemaining(SleepTimer.defaultDuration)
+        } else {
+            clock.invalidate()
+            endDate = nil
+            pausedRemaining = 0
+            running = false
+            isPaused = false
+        }
+    }
+
     /// Cancels the sleep timer immediately.
     public func cancel() {
         clock.invalidate()

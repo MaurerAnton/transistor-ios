@@ -176,11 +176,19 @@ public final class UserDefaultsPreferencesStore: PreferencesStoring {
     }
 
     public func loadLastUpdateCollection() -> Date {
-        DateTimeHelper.convertFromRfc2822(defaults.string(forKey: "PREF_LAST_UPDATE_COLLECTION") ?? "")
+        if !trackingStateEnabled, let cached = runtimeLastUpdateCollection {
+            return DateTimeHelper.convertFromRfc2822(cached)
+        }
+        return DateTimeHelper.convertFromRfc2822(defaults.string(forKey: "PREF_LAST_UPDATE_COLLECTION") ?? "")
     }
 
     public func saveLastUpdateCollection(_ date: Date) {
-        defaults.set(DateTimeHelper.convertToRfc2822(date), forKey: "PREF_LAST_UPDATE_COLLECTION")
+        let formatted = DateTimeHelper.convertToRfc2822(date)
+        if trackingStateEnabled {
+            defaults.set(formatted, forKey: "PREF_LAST_UPDATE_COLLECTION")
+        } else {
+            runtimeLastUpdateCollection = formatted
+        }
     }
 
     public func loadCollectionModificationDate() -> Date {
@@ -300,6 +308,14 @@ public final class UserDefaultsPreferencesStore: PreferencesStoring {
     public func saveActiveDownloads(_ raw: String) {
         defaults.set(raw, forKey: "PREF_ACTIVE_DOWNLOADS")
     }
+
+    /// Enables runtime state tracking after temporary preference snapshots were applied during launch.
+    public func startTrackingState() {
+        trackingStateEnabled = true
+    }
+
+    private var trackingStateEnabled = false
+    private var runtimeLastUpdateCollection: String?
 }
 
 public final class InMemoryPreferencesStore: PreferencesStoring {
@@ -312,7 +328,7 @@ public final class InMemoryPreferencesStore: PreferencesStoring {
     public var largeBufferSize = false
     public var editStationsEnabled = false
     public var editStreamUrisEnabled = false
-    public var allowLocalStreams = true
+    public var allowLocalStreams = false
     public var lastUpdateCollection = TransistorKeys.defaultDate
     public var collectionModificationDate = TransistorKeys.defaultDate
     public var collectionSize = -1
@@ -382,4 +398,70 @@ public final class InMemoryPreferencesStore: PreferencesStoring {
     public func saveDownloadOverMobile(_ enabled: Bool) { downloadOverMobileFlag = enabled }
     public func loadActiveDownloads() -> String { activeDownloads }
     public func saveActiveDownloads(_ raw: String) { activeDownloads = raw }
+}
+
+/// Runtime-scoped preference wrapper that tracks ephemeral lastUpdateCollection rate-guard
+/// timestamps in memory while delegating all persisted preferences to `base`.
+public final class RuntimePreferencesStore: PreferencesStoring {
+    private let base: PreferencesStoring
+    public var runtimeLastUpdateCollection: Date?
+
+    public init(base: PreferencesStoring) {
+        self.base = base
+    }
+
+    public func loadRadioBrowserApiAddress() -> String { base.loadRadioBrowserApiAddress() }
+    public func saveRadioBrowserApiAddress(_ address: String) { base.saveRadioBrowserApiAddress(address) }
+    public func loadRadioBrowserClickOptIn() -> Bool { base.loadRadioBrowserClickOptIn() }
+    public func saveRadioBrowserClickOptIn(_ enabled: Bool) { base.saveRadioBrowserClickOptIn(enabled) }
+    public func loadThemeSelection() -> AppThemeMode { base.loadThemeSelection() }
+    public func saveThemeSelection(_ mode: AppThemeMode) { base.saveThemeSelection(mode) }
+    public func loadDynamicColorsEnabled() -> Bool { base.loadDynamicColorsEnabled() }
+    public func saveDynamicColorsEnabled(_ enabled: Bool) { base.saveDynamicColorsEnabled(enabled) }
+    public func loadUserInterfaceTransparencyEffect() -> Bool { base.loadUserInterfaceTransparencyEffect() }
+    public func saveUserInterfaceTransparencyEffect(_ enabled: Bool) { base.saveUserInterfaceTransparencyEffect(enabled) }
+    public func loadTapAnyWherePlayback() -> Bool { base.loadTapAnyWherePlayback() }
+    public func saveTapAnyWherePlayback(_ enabled: Bool) { base.saveTapAnyWherePlayback(enabled) }
+    public func loadLargeBufferSize() -> Bool { base.loadLargeBufferSize() }
+    public func saveLargeBufferSize(_ enabled: Bool) { base.saveLargeBufferSize(enabled) }
+    public func loadBufferSizeMultiplier() -> Int { base.loadBufferSizeMultiplier() }
+    public func loadEditStationsEnabled() -> Bool { base.loadEditStationsEnabled() }
+    public func saveEditStationsEnabled(_ enabled: Bool) { base.saveEditStationsEnabled(enabled) }
+    public func loadEditStreamUrisEnabled() -> Bool { base.loadEditStreamUrisEnabled() }
+    public func saveEditStreamUrisEnabled(_ enabled: Bool) { base.saveEditStreamUrisEnabled(enabled) }
+    public func loadAllowLocalStreams() -> Bool { base.loadAllowLocalStreams() }
+    public func saveAllowLocalStreams(_ enabled: Bool) { base.saveAllowLocalStreams(enabled) }
+
+    public func loadLastUpdateCollection() -> Date {
+        runtimeLastUpdateCollection ?? base.loadLastUpdateCollection()
+    }
+
+    public func saveLastUpdateCollection(_ date: Date) {
+        runtimeLastUpdateCollection = date
+    }
+
+    public func loadCollectionModificationDate() -> Date { base.loadCollectionModificationDate() }
+    public func saveCollectionModificationDate(_ date: Date) { base.saveCollectionModificationDate(date) }
+    public func loadCollectionSize() -> Int { base.loadCollectionSize() }
+    public func saveCollectionSize(_ size: Int) { base.saveCollectionSize(size) }
+    public func loadIsPlaying() -> Bool { base.loadIsPlaying() }
+    public func saveIsPlaying(_ isPlaying: Bool) { base.saveIsPlaying(isPlaying) }
+    public func loadSleepTimerRunning() -> Bool { base.loadSleepTimerRunning() }
+    public func saveSleepTimerRunning(_ isRunning: Bool) { base.saveSleepTimerRunning(isRunning) }
+    public func loadLastPlayedStationPosition() -> Int { base.loadLastPlayedStationPosition() }
+    public func saveCurrentStationPosition(_ position: Int) { base.saveCurrentStationPosition(position) }
+    public func loadLastPlayedStationUuid() -> String { base.loadLastPlayedStationUuid() }
+    public func saveCurrentStationId(_ uuid: String) { base.saveCurrentStationId(uuid) }
+    public func loadPlayerState() -> PlayerState { base.loadPlayerState() }
+    public func savePlayerState(_ state: PlayerState) { base.savePlayerState(state) }
+    public func loadMetadataHistory() -> [String] { base.loadMetadataHistory() }
+    public func saveMetadataHistory(_ history: [String]) { base.saveMetadataHistory(history) }
+    public func loadStationListExpandedUuid() -> String { base.loadStationListExpandedUuid() }
+    public func saveStationListExpandedUuid(_ uuid: String) { base.saveStationListExpandedUuid(uuid) }
+    public func isHouseKeepingNecessary() -> Bool { base.isHouseKeepingNecessary() }
+    public func saveHouseKeepingNecessaryState(_ state: Bool) { base.saveHouseKeepingNecessaryState(state) }
+    public func downloadOverMobile() -> Bool { base.downloadOverMobile() }
+    public func saveDownloadOverMobile(_ enabled: Bool) { base.saveDownloadOverMobile(enabled) }
+    public func loadActiveDownloads() -> String { base.loadActiveDownloads() }
+    public func saveActiveDownloads(_ raw: String) { base.saveActiveDownloads(raw) }
 }

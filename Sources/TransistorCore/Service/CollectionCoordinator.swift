@@ -9,6 +9,13 @@
 
 import Foundation
 import Combine
+import UIKit
+
+public struct StashedStationArtwork: Equatable {
+    public let uuid: String
+    public let largeImageData: Data?
+    public let smallImageData: Data?
+}
 
 public final class CollectionCoordinator: ObservableObject {
     @Published public private(set) var collection: Collection
@@ -21,8 +28,11 @@ public final class CollectionCoordinator: ObservableObject {
     @Published public private(set) var sleepTimerRemaining: TimeInterval = 0
     @Published public private(set) var sleepTimerRunning: Bool = false
     @Published public private(set) var isManagingImages: Bool = false
+    @Published public private(set) var isNetworkConnected: Bool = true
+    @Published public var expandedStationUuid: String = ""
     @Published public var toastMessage: String?
     @Published public private(set) var lastDeletedStation: (station: Station, index: Int)?
+    private var stashedArtworkByUuid: [String: StashedStationArtwork] = []
 
     // Settings (sync with PreferencesStoring)
     @Published public var themeMode: AppThemeMode
@@ -35,6 +45,11 @@ public final class CollectionCoordinator: ObservableObject {
     @Published public var allowLocalStreamsEnabled: Bool
     @Published public var radioBrowserClickOptIn: Bool
 
+    /// Injectable clipboard sink so unit tests never touch UIPasteboard.general directly.
+    public var clipboardCopyHandler: (String) -> Void = { text in
+        UIPasteboard.general.string = text
+    }
+
     public let preferences: PreferencesStoring
     public let store: CollectionStorageProtocol
     public let radioBrowser: RadioBrowserServiceProtocol
@@ -43,6 +58,7 @@ public final class CollectionCoordinator: ObservableObject {
     public let player: AudioPlayerProtocol
     public let sleepTimer: SleepTimer
     public let metadataHistoryStore: MetadataHistoryStore
+    public let networkMonitor: NetworkMonitoringProtocol
 
     public init(
         preferences: PreferencesStoring,
@@ -51,7 +67,9 @@ public final class CollectionCoordinator: ObservableObject {
         probeService: StreamProbingProtocol,
         imageService: StationImageProcessingProtocol = StationImageService(),
         player: AudioPlayerProtocol = AVStreamPlayer(),
-        sleepTimerClock: SleepTimerClock = RealSleepTimerClock()
+        sleepTimerClock: SleepTimerClock = RealSleepTimerClock(),
+        networkMonitor: NetworkMonitoringProtocol = NetworkMonitor(),
+        startNetworkMonitor: Bool = true
     ) {
         self.preferences = preferences
         self.store = store
@@ -61,6 +79,7 @@ public final class CollectionCoordinator: ObservableObject {
         self.player = player
         self.sleepTimer = SleepTimer(preferences: preferences, clock: sleepTimerClock)
         self.metadataHistoryStore = MetadataHistoryStore(preferences: preferences)
+        self.networkMonitor = networkMonitor
 
         // Initialize settings from preferences
         self.themeMode = preferences.loadThemeSelection()
@@ -72,11 +91,13 @@ public final class CollectionCoordinator: ObservableObject {
         self.editStreamUrisEnabled = preferences.loadEditStreamUrisEnabled()
         self.allowLocalStreamsEnabled = preferences.loadAllowLocalStreams()
         self.radioBrowserClickOptIn = preferences.loadRadioBrowserClickOptIn()
+        self.expandedStationUuid = preferences.loadStationListExpandedUuid()
 
         self.playerState = preferences.loadPlayerState()
         self.collection = store.loadCollection()
         self.metadataHistory = metadataHistoryStore.allEntries
         self.metadataHistoryIndex = max(0, metadataHistoryStore.allEntries.count - 1)
+        self.isNetworkConnected = networkMonitor.isConnected
 
         self.player.bufferMultiplier = preferences.loadBufferSizeMultiplier()
         self.player.allowLocalStreams = preferences.loadAllowLocalStreams()
@@ -106,10 +127,34 @@ public final class CollectionCoordinator: ObservableObject {
             }
         }
 
+        // Restore persisted sleep timer running state on launch
+        self.sleepTimer.restoreFromPreferences()
+        if self.playerState.sleepTimerRunning && !self.sleepTimer.isRunning {
+            self.sleepTimer.restorePausedRemaining(SleepTimer.defaultDuration)
+        }
+        self.sleepTimerRemaining = self.sleepTimer.remainingTime
+        self.sleepTimerRunning = self.sleepTimer.isRunning
+
+        // Wire connectivity monitoring
+        self.networkMonitor.onStatusChange = { [weak self] connected, _ in
+            let update = { self?.isNetworkConnected = connected }
+            if Thread.isMainThread {
+                update()
+            } else {
+                DispatchQueue.main.async(execute: update)
+            }
+        }
+        if startNetworkMonitor {
+            self.networkMonitor.start()
+        }
+
         // Restore cached metadata history default
         if let latest = metadataHistoryStore.latestEntry {
             self.currentMetadata = latest
         }
+
+        // Run one-time housekeeping migration on startup
+        runHousekeepingIfNeeded()
     }
 
     public var currentStation: Station? {
@@ -127,24 +172,134 @@ public final class CollectionCoordinator: ObservableObject {
         playbackStatus == .playing || playbackStatus == .buffering
     }
 
+    /// Active accent ARGB color: derives from the current station's artwork color when
+    /// Dynamic Colors is enabled, or falls back to the static brand accent otherwise.
+    public var activeAccentARGB: Int {
+        let brandAccentARGB = 0xFFDF759B
+        guard dynamicColorsEnabled else {
+            return brandAccentARGB
+        }
+        if let station = currentStation, station.imageColor != -1 {
+            let r = (station.imageColor >> 16) & 0xFF
+            let g = (station.imageColor >> 8) & 0xFF
+            let b = station.imageColor & 0xFF
+            let boostR = min(255, max(48, r == 0 && g == 0 && b == 0 ? 104 : r))
+            let boostG = min(255, max(48, g))
+            let boostB = min(255, max(48, b))
+            return (0xFF << 24) | (boostR << 16) | (boostG << 8) | boostB
+        }
+        // Deterministic station-derived dynamic hue when artwork has no extracted color
+        let seed = currentStation?.uuid ?? currentStation?.name ?? "transistor"
+        var hash: UInt32 = 2166136261
+        for byte in seed.utf8 {
+            hash ^= UInt32(byte)
+            hash = hash &* 16777619
+        }
+        let hue = Double(hash % 360) / 360.0
+        let r = Int(min(0.95, max(0.25, 0.55 + 0.35 * cos(hue * 2.0 * .pi))) * 255.0)
+        let g = Int(min(0.95, max(0.25, 0.55 + 0.35 * cos((hue + 0.33) * 2.0 * .pi))) * 255.0)
+        let b = Int(min(0.95, max(0.25, 0.55 + 0.35 * cos((hue + 0.67) * 2.0 * .pi))) * 255.0)
+        var derived = (0xFF << 24) | (r << 16) | (g << 8) | b
+        if derived == brandAccentARGB {
+            derived = 0xFF3A9BDC
+        }
+        return derived
+    }
+
     public func showToast(_ message: String) {
         toastMessage = message
     }
 
+    public func copyToClipboard(_ text: String) {
+        clipboardCopyHandler(text)
+    }
+
+    // MARK: - Housekeeping
+
+    /// Runs one-time housekeeping migration on launch: removes stale default image URIs
+    /// and imports any legacy playlist files into the collection (matches MainActivity housekeeping).
+    public func runHousekeepingIfNeeded() {
+        guard preferences.isHouseKeepingNecessary() else { return }
+        var didMutate = false
+
+        // 1. Remove default/stale station image URIs that no longer exist
+        for i in collection.stations.indices {
+            var st = collection.stations[i]
+            var changed = false
+            if !st.image.isEmpty {
+                let exists = (store.stationImageURL(for: st, small: false) != nil)
+                let isLocalFile = (URL(string: st.image)?.isFileURL == true) || st.image.hasPrefix("/")
+                if st.image.contains("android.resource://") || (isLocalFile && !exists) {
+                    st.image = ""
+                    changed = true
+                }
+            }
+            if !st.smallImage.isEmpty {
+                let exists = (store.stationImageURL(for: st, small: true) != nil)
+                let isLocalFile = (URL(string: st.smallImage)?.isFileURL == true) || st.smallImage.hasPrefix("/")
+                if st.smallImage.contains("android.resource://") || (isLocalFile && !exists) {
+                    st.smallImage = ""
+                    changed = true
+                }
+            }
+            if changed {
+                if st.image.isEmpty && st.smallImage.isEmpty {
+                    st.imageManuallySet = false
+                }
+                collection.stations[i] = st
+                didMutate = true
+            }
+        }
+
+        // 2. Migrate any legacy .m3u playlists stored in collection or temp folders
+        let fm = FileManager.default
+        let legacyDirectories = [store.tempDirectory]
+        for dir in legacyDirectories {
+            guard let items = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { continue }
+            for item in items where item.pathExtension.lowercased() == "m3u" {
+                guard let data = try? Data(contentsOf: item) else { continue }
+                let migrated = importPlaylistFileData(data, fileName: item.lastPathComponent, replaceExisting: false)
+                if migrated > 0 {
+                    didMutate = true
+                }
+                try? fm.removeItem(at: item)
+            }
+        }
+
+        if didMutate {
+            self.collection = collection.sorted()
+            syncPlayerPositionForCurrentStation()
+            persistCollection()
+        }
+        preferences.saveHouseKeepingNecessaryState(false)
+    }
+
     // MARK: - Collection CRUD
 
-    /// Checks whether a station with the same active stream URI or remoteStationLocation is not yet present.
+    /// Checks whether a station with the same active stream URI, streamUris list, or UUID is not yet present.
+    /// Distinct stations sharing a remoteStationLocation but with different active stream URIs are allowed.
     public func isNewStation(_ station: Station) -> Bool {
         let uri = station.getStreamUri()
         for existing in collection.stations {
+            if existing.uuid == station.uuid {
+                return false
+            }
             if !uri.isEmpty && existing.getStreamUri() == uri {
                 return false
             }
-            if !station.remoteStationLocation.isEmpty && existing.remoteStationLocation == station.remoteStationLocation {
+            if !station.streamUris.isEmpty && existing.streamUris == station.streamUris {
                 return false
             }
         }
         return true
+    }
+
+    /// Sets the single expanded station row editor UUID and persists it.
+    public func setExpandedStationUuid(_ uuid: String?) {
+        let normalized = uuid ?? ""
+        guard expandedStationUuid != normalized else { return }
+        expandedStationUuid = normalized
+        preferences.saveStationListExpandedUuid(normalized)
     }
 
     /// Adds a new station after validity & duplicate checks (matches CollectionHelper.addStation).
@@ -240,15 +395,30 @@ public final class CollectionCoordinator: ObservableObject {
         persistCollection()
     }
 
-    /// Deletes a station at the given UUID, cleans up cached images, and saves snapshot for Undo.
+    /// Deletes a station at the given UUID, stashes its artwork for Undo, cleans up cached images, and saves snapshot for Undo.
     public func deleteStation(uuid: String) {
         guard let idx = collection.stationIndex(forUuid: uuid) else { return }
+        // Purge any previously stashed artwork when overwriting the single Undo slot
+        stashedArtworkByUuid.removeAll()
+
         let removed = collection.stations.remove(at: idx)
+        let largeData = store.loadStationImageData(for: removed, small: false)
+        let smallData = store.loadStationImageData(for: removed, small: true)
+        if largeData != nil || smallData != nil {
+            stashedArtworkByUuid[uuid] = StashedStationArtwork(
+                uuid: uuid,
+                largeImageData: largeData,
+                smallImageData: smallData
+            )
+        }
         lastDeletedStation = (removed, idx)
 
         if currentlyPlayingStationUuid == uuid {
             pausePlayback()
             currentlyPlayingStationUuid = nil
+        }
+        if expandedStationUuid == uuid {
+            setExpandedStationUuid(nil)
         }
 
         store.deleteStationImages(for: [uuid])
@@ -257,21 +427,34 @@ public final class CollectionCoordinator: ObservableObject {
         showToast("Removed \(removed.name)")
     }
 
-    /// Restores the most recently deleted station (Undo banner action).
+    /// Restores the most recently deleted station and its artwork (Undo banner action).
     public func undoLastDelete() {
         guard let deleted = lastDeletedStation else { return }
         let insertIndex = max(0, min(deleted.index, collection.stations.count))
         if isNewStation(deleted.station) {
-            collection.stations.insert(deleted.station, at: insertIndex)
+            var restored = deleted.station
+            if let stashed = stashedArtworkByUuid[restored.uuid] {
+                if let large = stashed.largeImageData,
+                   let savedPath = store.saveStationImage(stationUuid: restored.uuid, imageData: large, small: false) {
+                    restored.image = savedPath
+                }
+                if let small = stashed.smallImageData,
+                   let savedPath = store.saveStationImage(stationUuid: restored.uuid, imageData: small, small: true) {
+                    restored.smallImage = savedPath
+                }
+            }
+            collection.stations.insert(restored, at: insertIndex)
             collection = collection.sorted()
             syncPlayerPositionForCurrentStation()
             persistCollection()
-            showToast("Restored \(deleted.station.name)")
+            showToast("Restored \(restored.name)")
         }
+        stashedArtworkByUuid.removeAll()
         lastDeletedStation = nil
     }
 
     public func dismissUndo() {
+        stashedArtworkByUuid.removeAll()
         lastDeletedStation = nil
     }
 
@@ -301,6 +484,10 @@ public final class CollectionCoordinator: ObservableObject {
 
     /// Refreshes images for all non-manually-set stations (Settings -> Update Station Images).
     public func updateAllStationImages() async {
+        guard isNetworkConnected else {
+            showToast("Connect to the Internet.")
+            return
+        }
         isManagingImages = true
         defer { isManagingImages = false }
         preferences.saveLastUpdateCollection(Date())
@@ -455,6 +642,14 @@ public final class CollectionCoordinator: ObservableObject {
         metadataHistoryStore.formattedClipboardText()
     }
 
+    /// Copies the full formatted metadata history to clipboard (matches MainActivityLayoutHolder.copyMetadataHistoryToClipboard).
+    public func copyMetadataHistoryToClipboard() {
+        let text = metadataHistoryClipboardText
+        guard !text.isEmpty else { return }
+        copyToClipboard(text)
+        showToast("Copied metadata history to clipboard.")
+    }
+
     // MARK: - Settings Mutations
 
     public func setThemeMode(_ mode: AppThemeMode) {
@@ -583,20 +778,87 @@ public final class CollectionCoordinator: ObservableObject {
         let count = try BackupArchiveService.restoreBackupArchive(data, into: rootDir)
         collection = store.loadCollection()
         currentlyPlayingStationUuid = nil
+        stashedArtworkByUuid.removeAll()
+        lastDeletedStation = nil
+        expandedStationUuid = ""
+        preferences.saveStationListExpandedUuid("")
+        preferences.saveCollectionSize(collection.stations.count)
+        preferences.saveCollectionModificationDate(collection.modificationDate)
+        playerState = PlayerState(
+            stationPosition: collection.stations.isEmpty ? -1 : 0,
+            stationUuid: collection.stations.first?.uuid ?? "",
+            isPlaying: false,
+            sleepTimerRunning: false
+        )
+        preferences.savePlayerState(playerState)
         syncPlayerPositionForCurrentStation()
+        store.backupCollectionAsM3U(collection)
         return count
     }
 
-    public func updateCollectionFromServers() async {
+    @discardableResult
+    public func updateCollectionFromServers(force: Bool = false) async -> StationUpdateOutcome {
+        guard isNetworkConnected else {
+            showToast("Connect to the Internet.")
+            return StationUpdateOutcome(updatedCount: 0, failedCount: 0, rateLimited: false)
+        }
         let updater = StationUpdater(
             radioBrowser: radioBrowser,
             probeService: probeService,
-            preferences: preferences
+            preferences: RuntimePreferencesStore(base: preferences)
         )
-        let (updated, outcome) = await updater.updateCollection(collection)
+        let (updated, outcome) = await updater.updateCollection(collection, force: force)
+        if outcome.rateLimited {
+            showToast("Please wait before updating again.")
+            return outcome
+        }
         collection = updated
         persistCollection()
         showToast("Updated \(outcome.updatedCount) stations.")
+        return outcome
+    }
+
+    // MARK: - Deep Links / Shortcuts
+
+    /// Handles a shortcut or deep-link launch action (`playLastStation`, `playStation`, `addPlaylistURL`).
+    public func handleLaunchAction(_ action: TransistorLaunchAction) async {
+        switch action {
+        case .none:
+            return
+        case .playLastStation:
+            if let last = currentStation {
+                startPlayback(for: last)
+            }
+        case .playStation(let uuid):
+            if let station = collection.station(withUuid: uuid) {
+                startPlayback(for: station)
+            } else {
+                showToast("Station not found.")
+            }
+        case .addPlaylistURL(let urlString):
+            do {
+                let stations = try await StationURLFactory.createStations(
+                    from: urlString,
+                    probeService: probeService,
+                    allowLocalNetwork: allowLocalStreamsEnabled
+                )
+                var added = 0
+                for st in stations where addStation(st) {
+                    added += 1
+                }
+                if added > 0 {
+                    showToast("Added \(added) station(s).")
+                } else {
+                    showToast("No new stations found.")
+                }
+            } catch {
+                showToast(error.localizedDescription)
+            }
+        }
+    }
+
+    public func handleLaunchURL(_ url: URL) async {
+        await handleLaunchAction(TransistorLaunchAction.parseURL(url))
     }
 
     // MARK: - Persistence Helpers

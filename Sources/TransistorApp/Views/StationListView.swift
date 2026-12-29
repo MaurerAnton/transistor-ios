@@ -9,11 +9,20 @@
 import SwiftUI
 import TransistorCore
 
+private struct StationListOffsetKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
+    }
+}
+
 struct StationListView: View {
     @EnvironmentObject var coordinator: CollectionCoordinator
     @State private var showAddStation = false
     @State private var showSettings = false
     @State private var showAbout = false
+    @State private var isListScrolling = false
+    @State private var scrollIdleTimer: Task<Void, Never>?
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -35,7 +44,10 @@ struct StationListView: View {
                 }
 
                 if let current = coordinator.currentStation {
-                    PlayerCardView(station: current)
+                    PlayerCardView(
+                        station: current,
+                        isDimmed: coordinator.transparencyEffectEnabled && isListScrolling
+                    )
                 }
             }
             .padding(.bottom, 4)
@@ -187,6 +199,44 @@ struct StationListView: View {
                 .listRowSeparator(.hidden)
         }
         .listStyle(.plain)
+        .coordinateSpace(name: "stationListScrollSpace")
+        .background(
+            GeometryReader { proxy in
+                Color.clear.preference(
+                    key: StationListOffsetKey.self,
+                    value: proxy.frame(in: .named("stationListScrollSpace")).minY
+                )
+            }
+        )
+        .onPreferenceChange(StationListOffsetKey.self) { _ in
+            guard coordinator.transparencyEffectEnabled else { return }
+            if !isListScrolling {
+                withAnimation(.easeInOut(duration: 0.15)) {
+                    isListScrolling = true
+                }
+            }
+            scrollIdleTimer?.cancel()
+            scrollIdleTimer = Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 450_000_000)
+                guard !Task.isCancelled else { return }
+                withAnimation(.easeInOut(duration: 0.25)) {
+                    isListScrolling = false
+                }
+            }
+        }
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 4)
+                .onEnded { _ in
+                    scrollIdleTimer?.cancel()
+                    scrollIdleTimer = Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 400_000_000)
+                        guard !Task.isCancelled else { return }
+                        withAnimation(.easeInOut(duration: 0.25)) {
+                            isListScrolling = false
+                        }
+                    }
+                }
+        )
         .accessibilityIdentifier("station_list_scroll")
     }
 

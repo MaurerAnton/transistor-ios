@@ -122,4 +122,36 @@ public enum TransistorLaunchAction: Equatable {
         }
         return .none
     }
+
+    /// Parses a `transistor://` deep link URL into a launch action.
+    /// Supported forms:
+    /// - `transistor://play-last` / `transistor://playLastStation`
+    /// - `transistor://play-station/<uuid>` / `transistor://playStation/<uuid>`
+    /// - `transistor://playlist?url=<encoded>` / `transistor://add-playlist?url=<encoded>`
+    public static func parseURL(_ url: URL?) -> TransistorLaunchAction {
+        guard let url = url, url.scheme?.lowercased() == "transistor" else { return .none }
+        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return .none }
+        let host = (components.host ?? "").lowercased()
+        let pathParts = components.path.split(separator: "/").map(String.init)
+
+        if host == "play-last" || host == "playlaststation" || host == "play_last_station" {
+            return .playLastStation
+        }
+        if host == "play-station" || host == "playstation" || host == "play_station" {
+            let uuid = pathParts.first ?? components.queryItems?.first(where: { $0.name == "uuid" })?.value ?? ""
+            return uuid.isEmpty ? .none : .playStation(uuid: uuid)
+        }
+        if host == "playlist" || host == "add-playlist" || host == "addplaylist" || host == "add_playlist" {
+            let rawTarget = components.queryItems?.first(where: { $0.name == "url" })?.value
+                ?? pathParts.joined(separator: "/")
+            let trimmed = rawTarget.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? .none : .addPlaylistURL(trimmed)
+        }
+        return .none
+    }
+
+    /// Builds a shareable shortcut URL for a given station UUID.
+    public static func shortcutURL(forStationUuid uuid: String) -> URL {
+        URL(string: "transistor://play-station/\(uuid)")!
+    }
 }

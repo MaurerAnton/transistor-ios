@@ -20,14 +20,19 @@ struct SettingsView: View {
     @State private var showAbout = false
     @State private var showRestoreConfirm = false
     @State private var showUpdateImagesConfirm = false
+    @State private var showOfflineAlert = false
     @State private var pendingImportText: String?
     @State private var showM3UExportSheet = false
     @State private var exportedM3UText = ""
+    @State private var exportedM3UFileURL: URL?
     @State private var showBackupSheet = false
     @State private var backupFileURL: URL?
     @State private var showM3UImporter = false
     @State private var showBackupImporter = false
     @State private var statusNote: String?
+
+    /// Injectable clipboard handler for version-row copy.
+    var onCopyText: ((String) -> Void)?
 
     var body: some View {
         NavigationView {
@@ -81,8 +86,12 @@ struct SettingsView: View {
                 // MARK: - Maintenance
                 Section("Maintenance") {
                     Button {
+                        if !coordinator.isNetworkConnected {
+                            showOfflineAlert = true
+                            return
+                        }
                         Task {
-                            await coordinator.updateCollectionFromServers()
+                            _ = await coordinator.updateCollectionFromServers()
                             statusNote = "Collection updated from Radio-Browser."
                         }
                     } label: {
@@ -91,6 +100,10 @@ struct SettingsView: View {
                     .accessibilityIdentifier("settings_update_collection_button")
 
                     Button {
+                        if !coordinator.isNetworkConnected {
+                            showOfflineAlert = true
+                            return
+                        }
                         showUpdateImagesConfirm = true
                     } label: {
                         Label("Update Station Images", systemImage: "photo.on.rectangle.angled")
@@ -99,6 +112,9 @@ struct SettingsView: View {
 
                     Button {
                         exportedM3UText = coordinator.exportM3UString()
+                        let fileURL = FileManager.default.temporaryDirectory.appendingPathComponent(TransistorKeys.collectionM3UFile)
+                        try? exportedM3UText.write(to: fileURL, atomically: true, encoding: .utf8)
+                        exportedM3UFileURL = fileURL
                         showM3UExportSheet = true
                     } label: {
                         Label("Export M3U", systemImage: "list.bullet.rectangle")
@@ -158,7 +174,14 @@ struct SettingsView: View {
                 // MARK: - About
                 Section("About") {
                     Button {
-                        showAbout = true
+                        let versionString = "Transistor \(TransistorKeys.versionName) (\(TransistorKeys.appVersionName))"
+                        if let handler = onCopyText {
+                            handler(versionString)
+                        } else {
+                            coordinator.copyToClipboard(versionString)
+                        }
+                        statusNote = "Copied version: \(TransistorKeys.versionName) (\(TransistorKeys.appVersionName))"
+                        coordinator.showToast("Copied to clipboard.")
                     } label: {
                         HStack {
                             Label("App Version", systemImage: "info.circle")
@@ -190,12 +213,21 @@ struct SettingsView: View {
                     .accessibilityIdentifier("settings_done_button")
                 }
             }
+            .alert("Offline", isPresented: $showOfflineAlert) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text("Connect to the Internet.")
+            }
             .confirmationDialog(
                 "Download latest version of all station images?",
                 isPresented: $showUpdateImagesConfirm,
                 titleVisibility: .visible
             ) {
                 Button("Update") {
+                    if !coordinator.isNetworkConnected {
+                        showOfflineAlert = true
+                        return
+                    }
                     Task {
                         await coordinator.updateAllStationImages()
                         statusNote = "Station images updated."
@@ -227,7 +259,13 @@ struct SettingsView: View {
                 AboutView()
             }
             .sheet(isPresented: $showM3UExportSheet) {
-                ExportShareSheetView(title: "collection.m3u", textContent: exportedM3UText)
+                if let url = exportedM3UFileURL {
+                    ExportShareSheetView(
+                        title: TransistorKeys.collectionM3UFile,
+                        textContent: exportedM3UText,
+                        fileURL: url
+                    )
+                }
             }
             .sheet(isPresented: $showBackupSheet) {
                 if let url = backupFileURL {
@@ -310,17 +348,18 @@ struct SettingsView: View {
     }
 }
 
-/// Share sheet for exporting M3U string as a document.
+/// Share sheet for exporting actual collection.m3u file URL with preview.
 struct ExportShareSheetView: View {
     let title: String
     let textContent: String
+    let fileURL: URL
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationView {
             VStack(spacing: 16) {
                 ShareLink(
-                    item: textContent,
+                    item: fileURL,
                     preview: SharePreview(title)
                 ) {
                     Label("Share M3U Playlist", systemImage: "square.and.arrow.up")
