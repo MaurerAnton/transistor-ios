@@ -65,7 +65,20 @@ public enum M3UParser {
             if line.hasPrefix("#EXTFALLBACK:") {
                 let fb = String(line.dropFirst("#EXTFALLBACK:".count)).trimmingCharacters(in: .whitespaces)
                 if !fb.isEmpty {
-                    pendingFallbacks.append(resolveURLString(fb, baseURL: baseURL))
+                    let resolved = resolveURLString(fb, baseURL: baseURL)
+                    if pendingTitle.isEmpty && !entries.isEmpty {
+                        // Fallback attached immediately after an already-emitted stream URL
+                        let prev = entries.removeLast()
+                        let merged = ParsedPlaylistEntry(
+                            title: prev.title,
+                            streamUri: prev.streamUri,
+                            fallbackUris: prev.fallbackUris + [resolved],
+                            duration: prev.duration
+                        )
+                        entries.append(merged)
+                    } else {
+                        pendingFallbacks.append(resolved)
+                    }
                 }
                 continue
             }

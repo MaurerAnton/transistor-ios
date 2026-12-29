@@ -81,23 +81,6 @@ struct StationRowView: View {
                     }
                 }
         )
-        .swipeActions(edge: .leading, allowsFullSwipe: true) {
-            Button {
-                coordinator.toggleStarredStation(uuid: station.uuid)
-            } label: {
-                Label(station.starred ? "Unstar" : "Star", systemImage: station.starred ? "star.slash.fill" : "star.fill")
-            }
-            .tint(TransistorPalette.starColor)
-            .accessibilityIdentifier("station_swipe_star_\(station.name)")
-        }
-        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            Button(role: .destructive) {
-                coordinator.deleteStation(uuid: station.uuid)
-            } label: {
-                Label("Remove", systemImage: "trash")
-            }
-            .accessibilityIdentifier("station_swipe_delete_\(station.name)")
-        }
         .onChange(of: selectedPhotoItem) { newItem in
             guard let newItem = newItem else { return }
             Task {

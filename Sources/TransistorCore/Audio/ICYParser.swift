@@ -24,7 +24,8 @@ public enum ICYMetadataParser {
                 } else if ch == "\\" {
                     escaped = true
                 } else if ch == "'" {
-                    return sanitizeMetadata(result)
+                    let cleaned = sanitizeMetadata(result)
+                    return cleaned.isEmpty ? nil : cleaned
                 } else {
                     result.append(ch)
                 }

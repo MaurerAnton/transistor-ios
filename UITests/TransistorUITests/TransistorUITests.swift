@@ -21,6 +21,14 @@ final class TransistorUITests: XCTestCase {
         return app
     }
 
+    private func scrollToElement(_ element: XCUIElement, in app: XCUIApplication, maxSwipes: Int = 6) {
+        var attempts = 0
+        while (!element.exists || !element.isHittable) && attempts < maxSwipes {
+            app.swipeUp()
+            attempts += 1
+        }
+    }
+
     func testSeededStationsDisplayedAndOnboardingHidden() {
         let app = launchCleanApp()
         XCTAssertTrue(app.staticTexts["station_name_Byte FM"].waitForExistence(timeout: 10))
@@ -43,7 +51,7 @@ final class TransistorUITests: XCTestCase {
         app.textFields["add_station_manual_url_field"].typeText("http://test.example.com/stream")
 
         let submit = app.buttons["add_station_submit_button"]
-        XCTAssertTrue(submit.waitForExistence(timeout: 5))
+        scrollToElement(submit, in: app)
         submit.tap()
 
         // Verify station appears in the list
@@ -52,21 +60,16 @@ final class TransistorUITests: XCTestCase {
 
         // Star the station
         let starButton = app.buttons["station_star_button_Test Stream FM"]
-        XCTAssertTrue(starButton.waitForExistence(timeout: 5))
+        scrollToElement(starButton, in: app)
         starButton.tap()
         XCTAssertTrue(app.images["station_star_icon_Test Stream FM"].waitForExistence(timeout: 5))
 
-        // Delete via swipe left and Undo
+        // Delete via horizontal swipe left and Undo banner
         stationLabel.swipeLeft()
-        let deleteButton = app.buttons["station_swipe_delete_Test Stream FM"]
-        if deleteButton.waitForExistence(timeout: 2) {
-            deleteButton.tap()
-        }
         let undoButton = app.buttons["undo_delete_button"]
-        if undoButton.waitForExistence(timeout: 5) {
-            undoButton.tap()
-            XCTAssertTrue(stationLabel.waitForExistence(timeout: 5))
-        }
+        XCTAssertTrue(undoButton.waitForExistence(timeout: 5))
+        undoButton.tap()
+        XCTAssertTrue(app.staticTexts["station_name_Test Stream FM"].waitForExistence(timeout: 5))
     }
 
     func testEditStationNameViaEditStationSheet() {
@@ -77,6 +80,7 @@ final class TransistorUITests: XCTestCase {
         app.buttons["open_settings_button"].tap()
         let editStationsToggle = app.switches["settings_edit_stations_toggle"]
         XCTAssertTrue(editStationsToggle.waitForExistence(timeout: 5))
+        scrollToElement(editStationsToggle, in: app)
         editStationsToggle.tap()
         app.buttons["settings_done_button"].tap()
 
@@ -87,16 +91,12 @@ final class TransistorUITests: XCTestCase {
 
         let nameField = app.textFields["edit_station_name_field"]
         XCTAssertTrue(nameField.waitForExistence(timeout: 5))
-        nameField.tap()
-        // Clear existing text then type new name
-        nameField.press(forDuration: 1.0)
-        if app.menuItems["Select All"].waitForExistence(timeout: 3) {
-            app.menuItems["Select All"].tap()
-            nameField.typeText("Byte FM Renamed")
-        } else {
-            let deleteString = String(repeating: XCUIKeyboardKey.delete.rawValue, count: 12)
-            nameField.typeText(deleteString + "Byte FM Renamed")
+        let clearButton = app.buttons["edit_station_clear_name_button"]
+        if clearButton.waitForExistence(timeout: 2) {
+            clearButton.tap()
         }
+        nameField.tap()
+        nameField.typeText("Byte FM Renamed")
 
         app.buttons["edit_station_save_button"].tap()
 
@@ -137,10 +137,7 @@ final class TransistorUITests: XCTestCase {
         app.buttons["open_settings_button"].tap()
         let aboutButton = app.buttons["settings_about_button"]
         XCTAssertTrue(aboutButton.waitForExistence(timeout: 5))
-        // Scroll to About if needed
-        if !aboutButton.isHittable {
-            app.swipeUp()
-        }
+        scrollToElement(aboutButton, in: app)
         aboutButton.tap()
 
         XCTAssertTrue(app.staticTexts["about_version_label"].waitForExistence(timeout: 5))

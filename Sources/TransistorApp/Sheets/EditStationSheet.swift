@@ -30,8 +30,22 @@ struct EditStationSheet: View {
         NavigationView {
             Form {
                 Section("Station") {
-                    TextField("Station name", text: $name)
-                        .accessibilityIdentifier("edit_station_name_field")
+                    HStack(spacing: 8) {
+                        TextField("Station name", text: $name)
+                            .accessibilityIdentifier("edit_station_name_field")
+
+                        if !name.isEmpty {
+                            Button {
+                                name = ""
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("edit_station_clear_name_button")
+                            .accessibilityLabel("Clear station name")
+                        }
+                    }
 
                     if coordinator.editStreamUrisEnabled {
                         TextField("Stream address", text: $streamUri)

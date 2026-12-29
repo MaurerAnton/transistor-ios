@@ -215,9 +215,12 @@ public enum FaviconURLResolver {
         guard let url = URL(string: urlString), var host = url.host, !host.isEmpty else {
             return ""
         }
-        if !host.hasPrefix("www") {
-            if let dotIndex = host.firstIndex(of: ".") {
-                host = "www" + host[dotIndex...]
+        if !host.lowercased().hasPrefix("www.") {
+            let parts = host.split(separator: ".")
+            if parts.count == 2 {
+                host = "www.\(host)"
+            } else if parts.count >= 3 {
+                host = "www.\(parts.suffix(2).joined(separator: "."))"
             }
         }
         return "http://\(host)/favicon.ico"
