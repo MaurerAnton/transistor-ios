@@ -87,7 +87,7 @@ final class TransistorUITests: XCTestCase {
         let editStationsToggle = app.switches["settings_edit_stations_toggle"]
         scrollToElement(editStationsToggle, in: app)
         XCTAssertTrue(editStationsToggle.waitForExistence(timeout: 5))
-        editStationsToggle.tap()
+        editStationsToggle.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
         app.buttons["settings_done_button"].tap()
 
         // Open Edit sheet for Byte FM

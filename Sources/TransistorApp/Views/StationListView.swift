@@ -225,7 +225,7 @@ struct StationListView: View {
                 .fill(Color.black.opacity(0.85))
         )
         .padding(.horizontal, 16)
-        .accessibilityIdentifier("undo_banner")
+        .accessibilityElement(children: .contain)
     }
 
     private func toastOverlay(_ message: String) -> some View {
@@ -234,6 +234,7 @@ struct StationListView: View {
                 .font(.footnote.weight(.medium))
                 .foregroundStyle(.white)
                 .multilineTextAlignment(.leading)
+                .accessibilityIdentifier("toast_banner")
             Spacer(minLength: 4)
             Button {
                 coordinator.toastMessage = nil
@@ -250,7 +251,7 @@ struct StationListView: View {
         )
         .padding(.horizontal, 16)
         .padding(.top, 8)
-        .accessibilityIdentifier("toast_banner")
+        .accessibilityElement(children: .contain)
         .onAppear {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
                 if coordinator.toastMessage == message {
