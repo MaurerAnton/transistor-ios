@@ -324,7 +324,7 @@ public final class AVStreamPlayer: NSObject, AudioPlayerProtocol {
             MPMediaItemPropertyTitle: trackTitle.isEmpty ? station.name : trackTitle,
             MPMediaItemPropertyArtist: station.name,
             MPMediaItemPropertyAlbumTitle: station.name,
-            MPMediaItemPropertyMediaType: MPMediaType.audio.rawValue,
+            MPMediaItemPropertyMediaType: MPMediaType.anyAudio.rawValue,
             MPNowPlayingInfoPropertyIsLiveStream: true
         ]
         if let data = artworkData, let image = UIImage(data: data) {

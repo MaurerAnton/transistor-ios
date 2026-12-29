@@ -120,7 +120,7 @@ public final class StreamProbeService: StreamProbingProtocol, @unchecked Sendabl
                             .replacingOccurrences(of: "\r", with: "\n")
                             .components(separatedBy: "\n")
                             .prefix(100)
-                            .map(String.init)
+                            .map { String($0) }
                     }
                 }
             }
