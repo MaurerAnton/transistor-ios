@@ -20,20 +20,12 @@ public enum PLSParser {
             .replacingOccurrences(of: "\r", with: "\n")
             .components(separatedBy: "\n")
 
-        struct RawPLSItem {
-            var index: Int
-            var streamUri: String = ""
-            var title: String = ""
-            var length: Int?
-            var fallbackUris: [String] = []
-        }
-
         var filesByIndex: [Int: String] = [:]
         var titlesByIndex: [Int: String] = [:]
         var lengthsByIndex: [Int: Int] = [:]
+        var fallbacksByIndex: [Int: [String]] = [:]
         var order: [Int] = []
         var orderedIndicesWithFile: Set<Int> = []
-        var orderedIndicesWithTitle: Set<Int> = []
 
         for rawLine in lines {
             let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -61,7 +53,6 @@ public enum PLSParser {
                 if let num = Int(numStr) {
                     titlesByIndex[num] = value
                     if !order.contains(num) { order.append(num) }
-                    orderedIndicesWithTitle.insert(num)
                 }
             } else if key.hasPrefix("length") {
                 let numStr = String(key.dropFirst(6))
