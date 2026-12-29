@@ -32,7 +32,7 @@ public final class CollectionCoordinator: ObservableObject {
     @Published public var expandedStationUuid: String = ""
     @Published public var toastMessage: String?
     @Published public private(set) var lastDeletedStation: (station: Station, index: Int)?
-    private var stashedArtworkByUuid: [String: StashedStationArtwork] = []
+    private var stashedArtworkByUuid: [String: StashedStationArtwork] = [:]
 
     // Settings (sync with PreferencesStoring)
     @Published public var themeMode: AppThemeMode
