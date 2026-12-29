@@ -64,9 +64,15 @@ final class TransistorUITests: XCTestCase {
         starButton.tap()
         XCTAssertTrue(app.images["station_star_icon_Test Stream FM"].waitForExistence(timeout: 5))
 
-        // Delete via horizontal swipe left and Undo banner
+        // Delete via swipe left and Undo banner
         stationLabel.swipeLeft()
         let undoButton = app.buttons["undo_delete_button"]
+        if !undoButton.waitForExistence(timeout: 3) {
+            let deleteBtn = app.buttons["station_swipe_delete_Test Stream FM"]
+            if deleteBtn.waitForExistence(timeout: 2) {
+                deleteBtn.tap()
+            }
+        }
         XCTAssertTrue(undoButton.waitForExistence(timeout: 5))
         undoButton.tap()
         XCTAssertTrue(app.staticTexts["station_name_Test Stream FM"].waitForExistence(timeout: 5))
@@ -79,8 +85,8 @@ final class TransistorUITests: XCTestCase {
         // Enable Edit Stations in Settings
         app.buttons["open_settings_button"].tap()
         let editStationsToggle = app.switches["settings_edit_stations_toggle"]
-        XCTAssertTrue(editStationsToggle.waitForExistence(timeout: 5))
         scrollToElement(editStationsToggle, in: app)
+        XCTAssertTrue(editStationsToggle.waitForExistence(timeout: 5))
         editStationsToggle.tap()
         app.buttons["settings_done_button"].tap()
 
@@ -136,8 +142,8 @@ final class TransistorUITests: XCTestCase {
         // Open Settings and navigate to About
         app.buttons["open_settings_button"].tap()
         let aboutButton = app.buttons["settings_about_button"]
-        XCTAssertTrue(aboutButton.waitForExistence(timeout: 5))
         scrollToElement(aboutButton, in: app)
+        XCTAssertTrue(aboutButton.waitForExistence(timeout: 5))
         aboutButton.tap()
 
         XCTAssertTrue(app.staticTexts["about_version_label"].waitForExistence(timeout: 5))

@@ -150,22 +150,43 @@ struct StationListView: View {
     }
 
     private var stationListScroll: some View {
-        ScrollView {
-            LazyVStack(spacing: 0) {
-                ForEach(coordinator.collection.stations) { station in
-                    StationRowView(
-                        station: station,
-                        isCurrentlyPlaying: coordinator.currentlyPlayingStationUuid == station.uuid && coordinator.isPlaying,
-                        onPlayTapped: {
-                            coordinator.togglePlayback(for: station)
-                        }
-                    )
-                    Divider()
-                        .padding(.leading, 92)
+        List {
+            ForEach(coordinator.collection.stations) { station in
+                StationRowView(
+                    station: station,
+                    isCurrentlyPlaying: coordinator.currentlyPlayingStationUuid == station.uuid && coordinator.isPlaying,
+                    onPlayTapped: {
+                        coordinator.togglePlayback(for: station)
+                    }
+                )
+                .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+                .listRowSeparator(.visible)
+                .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                    Button {
+                        coordinator.toggleStarredStation(uuid: station.uuid)
+                    } label: {
+                        Label(station.starred ? "Unstar" : "Star", systemImage: station.starred ? "star.slash.fill" : "star.fill")
+                    }
+                    .tint(TransistorPalette.starColor)
+                    .accessibilityIdentifier("station_swipe_star_\(station.name)")
+                }
+                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                    Button(role: .destructive) {
+                        coordinator.deleteStation(uuid: station.uuid)
+                    } label: {
+                        Label("Remove", systemImage: "trash")
+                    }
+                    .accessibilityIdentifier("station_swipe_delete_\(station.name)")
                 }
             }
-            .padding(.bottom, 170)
+
+            // Bottom inset spacer so final row is not covered by floating PlayerCardView
+            Color.clear
+                .frame(height: 180)
+                .listRowInsets(EdgeInsets())
+                .listRowSeparator(.hidden)
         }
+        .listStyle(.plain)
         .accessibilityIdentifier("station_list_scroll")
     }
 

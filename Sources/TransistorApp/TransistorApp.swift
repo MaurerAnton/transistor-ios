@@ -103,13 +103,8 @@ final class SilentSimulatedPlayer: AudioPlayerProtocol {
 
     func play(station: Station, artworkData: Data?) {
         currentlyPlayingStationUuid = station.uuid
-        status = .buffering
-        delegate?.audioPlayerDidChangeStatus(.buffering)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
-            guard let self = self, self.currentlyPlayingStationUuid == station.uuid else { return }
-            self.status = .playing
-            self.delegate?.audioPlayerDidChangeStatus(.playing)
-        }
+        status = .playing
+        delegate?.audioPlayerDidChangeStatus(.playing)
     }
 
     func pause() {

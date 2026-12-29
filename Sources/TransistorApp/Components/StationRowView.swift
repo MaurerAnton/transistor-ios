@@ -67,20 +67,6 @@ struct StationRowView: View {
                 beginEditing()
             }
         }
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 30)
-                .onEnded { value in
-                    let horizontal = value.translation.width
-                    let vertical = value.translation.height
-                    if abs(horizontal) > abs(vertical) {
-                        if horizontal < -80 {
-                            coordinator.deleteStation(uuid: station.uuid)
-                        } else if horizontal > 80 {
-                            coordinator.toggleStarredStation(uuid: station.uuid)
-                        }
-                    }
-                }
-        )
         .onChange(of: selectedPhotoItem) { newItem in
             guard let newItem = newItem else { return }
             Task {
