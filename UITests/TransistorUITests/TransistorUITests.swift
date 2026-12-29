@@ -58,6 +58,10 @@ final class TransistorUITests: XCTestCase {
 
         // Delete via swipe left and Undo
         stationLabel.swipeLeft()
+        let deleteButton = app.buttons["station_swipe_delete_Test Stream FM"]
+        if deleteButton.waitForExistence(timeout: 2) {
+            deleteButton.tap()
+        }
         let undoButton = app.buttons["undo_delete_button"]
         if undoButton.waitForExistence(timeout: 5) {
             undoButton.tap()
