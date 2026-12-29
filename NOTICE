@@ -1,0 +1,53 @@
+Transistor iOS - Third-Party Notices & Attribution
+==================================================
+
+This project is a native iOS (Swift / SwiftUI / AVFoundation / MediaPlayer) port of
+Transistor - Simple Radio App, originally created for Android by Y20K.org.
+
+Upstream Project:
+  Name:       Transistor - Simple Radio App
+  Repository: https://codeberg.org/y20k/transistor
+  Commit:     ade4b11
+  License:    MIT License
+
+Upstream Copyright & License Notice (Preserved Verbatim):
+----------------------------------------------------------
+The MIT License (MIT)
+=====================
+
+Copyright (c) 2015-26 - Y20K.org
+--------------------------------
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+Upstream App Icon Attribution:
+------------------------------
+The iOS AppIcon asset (Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png)
+is derived from upstream assets/transistor-app-icon-current.png from
+https://codeberg.org/y20k/transistor under the MIT License (Copyright (c) 2015-26 Y20K.org).
+
+iOS Port License:
+-----------------
+This native iOS port is licensed under GNU Affero General Public License v3.0 only (AGPL-3.0-only).
+See LICENSE for the full license text.
+
+External Services:
+------------------
+Radio station search queries the public Radio-Browser.info community database
+(https://www.radio-browser.info).

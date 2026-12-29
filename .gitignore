@@ -1,0 +1,11 @@
+# SwiftPM
+.build/
+.swiftpm/
+DerivedData/
+build-ios/
+build-test/
+*.xcodeproj/
+xcuserdata/
+*.xcuserstate
+.DS_Store
+*.ipa

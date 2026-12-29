@@ -1,0 +1,109 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+name: Transistor
+options:
+  bundleIdPrefix: com.maureranton
+  deploymentTarget:
+    iOS: "16.0"
+  xcodeVersion: "16.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.10"
+    IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    ENABLE_TESTABILITY: YES
+    GENERATE_INFOPLIST_FILE: NO
+targets:
+  TransistorCore:
+    type: library.static
+    platform: iOS
+    sources:
+      - path: Sources/TransistorCore
+    settings:
+      base:
+        PRODUCT_MODULE_NAME: TransistorCore
+        DEFINES_MODULE: YES
+
+  Transistor:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources/TransistorApp
+      - path: Resources
+        optional: true
+    dependencies:
+      - target: TransistorCore
+    info:
+      path: Config/Info.plist
+      properties:
+        CFBundleDisplayName: Transistor
+        CFBundleShortVersionString: "1.0.0"
+        CFBundleVersion: "1"
+        LSRequiresIPhoneOS: true
+        UIBackgroundModes:
+          - audio
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+          NSAllowsLocalNetworking: true
+        NSLocalNetworkUsageDescription: Transistor connects to local network radio streams when enabled in Settings.
+        NSPhotoLibraryUsageDescription: Transistor lets you choose a custom station image from your photo library.
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.maureranton.transistor
+        PRODUCT_NAME: Transistor
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        INFOPLIST_FILE: Config/Info.plist
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGNING_REQUIRED: NO
+        CODE_SIGN_IDENTITY: ""
+
+  TransistorTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Tests/TransistorTests
+    dependencies:
+      - target: TransistorCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.maureranton.transistor.tests
+        GENERATE_INFOPLIST_FILE: YES
+
+  TransistorUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: UITests/TransistorUITests
+    dependencies:
+      - target: Transistor
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.maureranton.transistor.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Transistor
+
+schemes:
+  Transistor:
+    build:
+      targets:
+        TransistorCore: all
+        Transistor: all
+        TransistorTests: [test]
+        TransistorUITests: [test]
+    test:
+      gatherCoverageData: true
+      targets:
+        - name: TransistorTests
+        - name: TransistorUITests
